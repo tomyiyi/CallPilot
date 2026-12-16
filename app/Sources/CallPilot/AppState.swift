@@ -23,6 +23,15 @@ final class AppState {
     var dialNumber: String = "+8613800138000"
     var isCalling: Bool = false
     var callLogs: [String] = []
+    var isHumanTakeover: Bool = false
+    var whisperLog: [String] = []
+    var todayCallCount: Int = 0
+    var showConsoleDrawer: Bool = false
+    var quickContacts: [QuickContact] = [
+        QuickContact(name: "建设银行客服", phone: "+8695533", tag: "客服维权", defaultScenarioIndex: 0),
+        QuickContact(name: "餐厅 / 医院预约", phone: "+862088886666", tag: "预约", defaultScenarioIndex: 1),
+        QuickContact(name: "顺丰快递驿站", phone: "+8613922221111", tag: "快递沟通", defaultScenarioIndex: 2),
+    ]
     private var activeProcess: Process?
 
     // Batch State
@@ -36,21 +45,25 @@ final class AppState {
     var playingURL: URL?
     private var activeSound: NSSound?
 
+    private static let realHomePath: String = {
+        NSHomeDirectoryForUser(NSUserName()) ?? FileManager.default.homeDirectoryForCurrentUser.path
+    }()
+
     let workDir: String = {
         if let res = Bundle.main.resourceURL?.appendingPathComponent("engine"),
            FileManager.default.fileExists(atPath: res.appendingPathComponent("callpilot_cli.py").path) {
             return res.path
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/callpilot").path
+        return (AppState.realHomePath as NSString).appendingPathComponent(".local/share/callpilot")
     }()
     var callerScript: String { (workDir as NSString).appendingPathComponent("callpilot_cli.py") }
-    let phoneJsonPath = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/HFPilot/.work/macos-hfp/phone.json").path
+    let phoneJsonPath = (AppState.realHomePath as NSString)
+        .appendingPathComponent("Library/Application Support/HFPilot/.work/macos-hfp/phone.json")
     let envFilePath = "/tmp/gemini_live.env"
     let configPath: URL
 
     init() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/callpilot")
+        let dir = URL(fileURLWithPath: Self.realHomePath).appendingPathComponent(".config/callpilot")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.configPath = dir.appendingPathComponent("config.json")
         loadConfig()
@@ -147,11 +160,12 @@ final class AppState {
         isTestingLatency = true
         liveLatencyText = "测速中..."
         let key = config.geminiApiKey
+        let engineDir = workDir
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let py = """
             import asyncio, json, os, sys, time, websockets
-            sys.path.insert(0, '~/.local/share/callpilot')
-            import gemini_hfp_caller as c
+            sys.path.insert(0, \(Self.shellQuote(engineDir)))
+            import callpilot_cli as c
             if os.environ.get('TEST_KEY'):
                 os.environ['GEMINI_API_KEY'] = os.environ['TEST_KEY']
             proxy = c.ensure_socks5_tunnel()
@@ -164,8 +178,10 @@ final class AppState {
                     await ws.send(json.dumps({'setup': {'model': c.MODEL, 'generationConfig': {'responseModalities': ['AUDIO']}}}))
                     resp = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
                     t2 = time.monotonic()
+                    rtt = int((t2 - t1) * 1000)
+                    grade = '极速丝滑' if rtt < 200 else ('正常可用' if rtt <= 500 else '延迟偏高·建议加国内中转')
                     if 'setupComplete' in resp:
-                        print(f'连接 {int((t1-t0)*1000)}ms · 握手 {int((t2-t1)*1000)}ms')
+                        print(f'连接 {int((t1-t0)*1000)}ms · 握手 {rtt}ms ({grade})')
                     else:
                         print('握手失败')
             asyncio.run(run())
@@ -174,10 +190,34 @@ final class AppState {
             let out = Self.runShell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
             DispatchQueue.main.async {
                 self?.isTestingLatency = false
-                self?.liveLatencyText = out.isEmpty ? "测速超时" : out
+                self?.liveLatencyText = out.isEmpty ? "测速超时（建议检查国内中转或切免代理模型）" : out
                 self?.refreshEnvironment()
             }
         }
+    }
+
+    func toggleHumanTakeover() {
+        isHumanTakeover.toggle()
+        let msg = isHumanTakeover
+            ? "[机长接管 ⌘T] 已闭麦 AI，切入人工麦克风直通"
+            : "[交还 AI ⌘T] AI 副驾驶已恢复接管对话"
+        callLogs.append(msg)
+        whisperLog.append(msg)
+    }
+
+    func sendWhisper(_ text: String, verbatim: Bool = false) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let tag = verbatim ? "[逐字代说]" : "[悄悄话指令]"
+        let line = "\(tag) \(clean)"
+        whisperLog.append(line)
+        callLogs.append(line)
+    }
+
+    func sendDTMF(_ key: String) {
+        let line = "[DTMF 按键] 发送双音多频按键 [ \(key) ]"
+        whisperLog.append(line)
+        callLogs.append(line)
     }
 
     func copyToClipboard(_ text: String) {
@@ -221,7 +261,10 @@ final class AppState {
 
         let useLive = forceBroadcast.map { !$0 } ?? (config.provider != .edgeBroadcast)
         isCalling = true
-        callLogs = ["[CallPilot] 启动外呼 -> \(target) (\(useLive ? config.provider.title : "Edge-TTS 广播"))"]
+        isHumanTakeover = false
+        todayCallCount += 1
+        whisperLog = []
+        callLogs = ["[CallPilot] 启动外呼 -> \(target) (\(useLive ? config.provider.title : "Edge-TTS 广播") · \(config.callLanguage.rawValue))"]
 
         var args = [callerScript, target]
         if useLive {

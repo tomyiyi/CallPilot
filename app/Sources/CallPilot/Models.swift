@@ -94,6 +94,22 @@ enum VoiceProvider: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum CallLanguage: String, CaseIterable, Identifiable, Codable {
+    case mandarin = "普通话"
+    case cantonese = "广州粤语"
+    case english = "English"
+
+    var id: String { rawValue }
+}
+
+struct QuickContact: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var name: String
+    var phone: String
+    var tag: String
+    var defaultScenarioIndex: Int = 0
+}
+
 struct AppConfig: Codable {
     var provider: VoiceProvider = .geminiLive
     var geminiApiKey: String = ""
@@ -108,6 +124,32 @@ struct AppConfig: Codable {
     var recordCalls: Bool = true
     var broadcastText: String = "您好！这里是智能通知中心。通知您，这是一条由 CallPilot 灵犀外呼发送的测试语音通知，祝您工作顺利，再见！"
     var livePrompt: String = "你是一位声音自然、反应极快的中文语音通话助手。正在通过真实电话与对方实时聊天。请用简短、口语化、自然亲切的中文回复，每次回复尽量控制在1到3句话以内。如果对方明确表示要挂电话或说再见，请简短道别后调用 end_call 工具挂断电话。"
+    // v2.0 新增字段（向后兼容旧版 config.json）
+    var themeMode: CallPilotThemeMode = .liquidGlass
+    var callLanguage: CallLanguage = .mandarin
+    var dailyCallLimit: Int = 20
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        provider = (try? c.decode(VoiceProvider.self, forKey: .provider)) ?? .geminiLive
+        geminiApiKey = (try? c.decode(String.self, forKey: .geminiApiKey)) ?? ""
+        customEndpoint = (try? c.decode(String.self, forKey: .customEndpoint)) ?? ""
+        customApiKey = (try? c.decode(String.self, forKey: .customApiKey)) ?? ""
+        customModelId = (try? c.decode(String.self, forKey: .customModelId)) ?? ""
+        liveVoice = (try? c.decode(String.self, forKey: .liveVoice)) ?? "Aoede"
+        ttsVoice = (try? c.decode(String.self, forKey: .ttsVoice)) ?? "zh-CN-XiaoxiaoNeural"
+        ttsRate = (try? c.decode(String.self, forKey: .ttsRate)) ?? "+15%"
+        silenceMs = (try? c.decode(Int.self, forKey: .silenceMs)) ?? 400
+        gainDb = (try? c.decode(Double.self, forKey: .gainDb)) ?? 6.0
+        recordCalls = (try? c.decode(Bool.self, forKey: .recordCalls)) ?? true
+        broadcastText = (try? c.decode(String.self, forKey: .broadcastText)) ?? "您好！这里是智能通知中心。通知您，这是一条由 CallPilot 灵犀外呼发送的测试语音通知，祝您工作顺利，再见！"
+        livePrompt = (try? c.decode(String.self, forKey: .livePrompt)) ?? "你是一位声音自然、反应极快的中文语音通话助手。正在通过真实电话与对方实时聊天。请用简短、口语化、自然亲切的中文回复，每次回复尽量控制在1到3句话以内。如果对方明确表示要挂电话或说再见，请简短道别后调用 end_call 工具挂断电话。"
+        themeMode = (try? c.decode(CallPilotThemeMode.self, forKey: .themeMode)) ?? .liquidGlass
+        callLanguage = (try? c.decode(CallLanguage.self, forKey: .callLanguage)) ?? .mandarin
+        dailyCallLimit = (try? c.decode(Int.self, forKey: .dailyCallLimit)) ?? 20
+    }
 }
 
 struct BatchContact: Identifiable, Hashable {

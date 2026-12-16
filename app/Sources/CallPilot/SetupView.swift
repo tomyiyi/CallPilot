@@ -11,9 +11,9 @@ struct SetupView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("设备与配置引导")
                             .font(.system(size: 22, weight: .bold))
-                        Text("电脑 + 手机 4 步零硬件上手指南")
+                        Text("前置条件：MacBook + iPhone 11 及以上 · 零硬件 4 步直连")
                             .font(.system(size: 13))
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(state.config.themeMode.accent)
                     }
                     Spacer()
                     Button {
@@ -39,8 +39,8 @@ struct SetupView: View {
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         Text(state.isMacBluetoothOn
-                             ? "CallPilot 使用底层 Skywalk HFP 独占蓝牙芯片连接手机，外呼前请先在系统设置关闭原生蓝牙；外呼结束后再打开即可。"
-                             : "当前 M5 Mac 蓝牙芯片已可供 CallPilot 独占驱动，随时可以发起 0 延迟广播或 Gemini Live 实时通话。")
+                             ? "CallPilot 使用底层 Skywalk HFP 独占蓝牙芯片连接手机，外呼前请先关闭 Mac 原生蓝牙（并断开蓝牙耳机避免抢占通道）；外呼结束后点「一键开启蓝牙」恢复即可。"
+                             : "当前 Mac 蓝牙芯片已可供 CallPilot 独占驱动，随时可以发起 0 延迟广播或 Gemini 4 Live 实时通话（建议搭配「国内中转 → 海外 VPS/ISP」稳压 <200ms 丝滑延迟）。")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         HStack(spacing: 10) {

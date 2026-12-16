@@ -1,4 +1,4 @@
-# CallPilot · 灵犀外呼
+# CallPilot · 灵犀外呼 v2.0
 
 <p align="center">
   <img src="app/Resources/logo.png" width="110" alt="CallPilot Logo" />
@@ -6,58 +6,85 @@
 
 <p align="center">
   <b>零硬件 · 零额外设备 · macOS 原生 SwiftUI + CLI 双形态 AI 语音外呼工作台</b><br/>
-  Zero-Hardware macOS Bluetooth HFP AI Voice Calling App & CLI (Gemini Live + Edge-TTS + Multi-Model)
+  Zero-Hardware macOS Bluetooth HFP AI Voice Calling App &amp; CLI (Gemini 4 Live + Edge-TTS + Multi-Model)
 </p>
 
 ---
 
-## 核心特性 / Features
+## 🛠️ 前置条件与 3 分钟快速上手
 
-- **零硬件无线外呼**：直接复用 Mac 原生蓝牙芯片，通过底层 `skywalk-hfp`（由开源项目 [HFPilot](https://github.com/maratsarbasov/HFPilot) 提供）无线驱动 iPhone 发起真实蜂窝通话，无需 3.5mm 音频线、无需外置声卡。
-- **App + CLI 双形态**：
-  - **原生 macOS SwiftUI App**：极简纯白界面，内置电脑 + 手机 4 步保姆级引导、App 内一键开关蓝牙、实时延迟测速、批量 Excel/CSV 导入、双轨混音录音试听。
-  - **CLI 命令行接口**：保留 `engine/callpilot_cli.py`，方便脚本批处理与 AI Agent 自动调用。
-- **6 大语音模型矩阵**：
-  - **Google Gemini Live**（`gemini-2.5-flash-native-audio-preview`）：免费额度无限次、原生双向语音、秒级打断、`end_call` 自主挂机（支持 `socks5h` 远程 DNS，实测握手 ~140ms）。
-  - **本机 Edge-TTS 极速广播**：0 元、免代理、拨号前预合成 16kHz PCM，接通 0ms 开口、播完自动挂机。
-  - **国内免代理模型预置**：通义千问 Qwen-Omni Realtime（支持粤语）、豆包 Realtime、OpenAI Realtime、自定义端点 / 本地离线级联。
-- **生产级音频流控**：吸收 HFPilot 核心工程实践——`withheld_credits` 低延迟流控、PyAV `AudioResampler` 有状态连续重采样（零爆音）、动态防饥饿静音时钟、双轨自动录音（`caller.wav` + `assistant.wav` → `conversation.wav`）。
+### 硬件要求（零额外外设）
+- **一台 MacBook**（推荐 Apple Silicon / macOS 14+，授权蓝牙与麦克风权限）
+- **一台 iPhone 11 及以上机型**（保持蓝牙开启并完成一次配对）
+> 无需购买 ESP32 开发板、3.5mm 音频线或外置声卡，纯蓝牙 HFP 免提协议无线直连。
+
+### 4 步零门槛配通
+1. **安装蓝牙底层驱动**：下载并安装 **[HFPilot (GitHub Releases)](https://github.com/maratsarbasov/HFPilot/releases)**，完成一次 Mac 与 iPhone 11+ 的蓝牙 HFP 配对。
+2. **外呼前释放 Mac 原生蓝牙**：打开 CallPilot → 「设备与引导」→ 点击 **「一键关闭蓝牙」**（将蓝牙芯片独占让给底层 `skywalk-hfp`，同时避免蓝牙耳机抢占 SCO 通道；外呼结束点「一键开启蓝牙」即可恢复）。
+3. **选择语音引擎（支持免费 / 付费多路线）**：在「模型与音色」选择对应引擎，点击右上角 **「刷新测速」** 确认延迟。
+4. **发起首通测试**：前往「拨号台」，选择场景模板填入 2–3 个变量，按 `⌘↩` 即可发起真实蜂窝通话。
 
 ---
 
-## 快速上手 / Quick Start
+## ⚡ 主流模型配置方案对比
 
-### 1. 安装依赖
-1. 下载并安装蓝牙底层驱动 **[HFPilot (GitHub Releases)](https://github.com/maratsarbasov/HFPilot/releases)**，并完成一次与 iPhone 的蓝牙配对。
-2. 安装 Python 依赖与 Edge-TTS：
-   ```bash
-   pip3 install -r engine/requirements.txt
-   brew install edge-tts  # 或 pip3 install edge-tts
-   ```
+| 方案档位 | 推荐模型 / 引擎 | 网络要求 | 费用说明 | 核心优势与适用场景 |
+| :--- | :--- | :--- | :--- | :--- |
+| **作者主力方案** | **Google Gemini 4 Live** | 海外节点（强烈建议搭配国内中转） | **已有 Google AI Pro 可直接接入** | 原声双向互动、秒级打断、`end_call` 自主挂机，综合对话自然度最强 |
+| **免费 / 免代理** | **本机 Edge-TTS 广播** | 无需代理，纯本地预合成 | **完全免费** | 0ms 开口不卡顿，适合单向语音通知与批量外呼 |
+| **免费 / 免代理** | **通义千问 Qwen-Omni** | 无需代理，国内直连 | 新号享**百万级免费额度** | 国内低延迟直连，**原生支持广州粤语**及多方言 |
+| **按量付费** | **豆包 Realtime 语音** | 无需代理，国内直连 | ¥0.1–0.3 / 分钟 | 免代理超拟人，中文呼吸感与语气停顿天花板 |
+| **按量付费** | **OpenAI Realtime API** | 海外节点（建议搭配国内中转） | 按量计费 | 英文对话与复杂英文场景最强 |
+| **进阶自定义** | **自定义 WebSocket / 离线级联** | 视节点而定 | 按自建成本 | 支持自建国内中转网关或本机 SenseVoice + Ollama + CosyVoice2 |
 
-### 2. 编译并安装原生 macOS App
+---
+
+## 🌐 国内中转低延迟实战教程（必读）
+
+### 为什么仅靠「海外 VPS + 住宅 ISP」直连容易卡顿？
+国内晚高峰（20:00–23:00）直连海外节点容易丢包与抖动，会直接导致 AI 语音断续、半句丢失或打断响应迟钝。
+
+### 核心解法：双跳中转加速链路
+强烈建议采用 **「国内中转节点（如 CNIX / 国内专线入口）→ 海外 VPS / 住宅 ISP 落地」** 的双跳链路转发 WebSocket 流量（默认本地隧道 `socks5h://127.0.0.1:10808` 远程 DNS 防污染）：
+- **实测效果**：可将 WebSocket 握手稳定压在 **~140ms**，声音清晰流畅、打断跟手。
+
+### App 测速分级与切换建议
+| 测速结果 (WS RTT) | 评级 | 实战建议 |
+| :--- | :--- | :--- |
+| **`< 200ms`** | 🟢 极速丝滑 | 推荐全开 **Gemini 4 Live** / **OpenAI Realtime**，打断体验接近真人 |
+| **`200–500ms`** | 🟡 正常可用 | 可正常完成日常客服沟通、预约与信息核对 |
+| **`> 600ms`** | 🔴 延迟偏高 | 建议立即启用 **国内中转节点**，或一键切至 **通义千问 / 豆包 / Edge-TTS** 免代理模型 |
+
+---
+
+## 🎹 通话中核心控制与 v2.0 新特性
+
+- **3 套原生主题随时切换**：`Liquid Glass` / `瑞士暖纸` / `深空暗黑 Pro`，同源磨砂双轨声波监控。
+- **填空式任务卡 + 语言独立切换**：正交拆出 `普通话 / 广州粤语 / English`，6 大高频场景（客服维权 / 医院餐厅预约 / 快递沟通 / 英文订餐 / 活动回访 / 自由互动）填 2–3 个变量 5 秒直拨。
+- **常用号码簿 + 外呼安全护栏**：内置常用联系人快选、今日外呼频控上限、自动双轨录音与默认折叠的诊断日志抽屉（`⌘⇧L`）。
+- **通话中救场快捷键**：`⌘T` 一键人工接管 / 闭麦 AI、`⌘D` 呼出 DTMF 语音导航键盘、悄悄话插话框（支持「指挥 AI」与「逐字代说」双模）、3 秒防误挂安全阀。
+
+---
+
+## 💻 编译与 CLI 调用
+
 ```bash
+# 1. 运行 Python 引擎单元测试
+/usr/bin/python3 -m unittest discover -s engine -p "test_*.py" -v
+
+# 2. 编译并安装原生 macOS App (/Applications/CallPilot.app)
 chmod +x scripts/build_app.sh
 ./scripts/build_app.sh
-```
-编译完成后将自动安装到 `/Applications/CallPilot.app` 并启动。
 
-### 3. CLI 命令行直接调用
-```bash
-# 模式一：0 延迟通知广播（免代理）
+# 3. CLI 命令行直接调用
 python3 engine/callpilot_cli.py +8613800138000 --broadcast --text "您好，这是一条测试语音通知。"
-
-# 模式二：Google Gemini Live 双向实时互动（带双轨录音）
 export GEMINI_API_KEY="your-api-key"
 python3 engine/callpilot_cli.py +8613800138000 --live --record
 ```
 
----
-
 ## 致谢 / Acknowledgements
-
-- 底层 macOS Skywalk Bluetooth HFP 协议栈与低延迟音频流控思路学习并致谢自开源项目 [maratsarbasov/HFPilot](https://github.com/maratsarbasov/HFPilot)。
+- 底层 macOS Skywalk Bluetooth HFP 协议栈致谢 [maratsarbasov/HFPilot](https://github.com/maratsarbasov/HFPilot)；
+- 架构与交互设计借鉴了 `Pipecat`、`LiveKit Agents`、`gemini-live-examples`、`Bolna`、`Vocode` 等优秀开源项目。
 
 ## License
-
 [MIT License](LICENSE)

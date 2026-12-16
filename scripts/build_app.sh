@@ -27,9 +27,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.callpilot.macos</string>
     <key>CFBundleVersion</key>
-    <string>1.0</string>
+    <string>2.0.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>2.0.0</string>
     <key>CFBundleExecutable</key>
     <string>CallPilot</string>
     <key>CFBundleIconFile</key>
