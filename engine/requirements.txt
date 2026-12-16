@@ -1,0 +1,6 @@
+websockets>=14.0
+python-socks>=2.5
+av>=13.0
+numpy>=1.26
+openpyxl>=3.1
+edge-tts>=6.1

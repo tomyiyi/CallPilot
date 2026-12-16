@@ -1,0 +1,383 @@
+import Foundation
+import AppKit
+import Observation
+
+@Observable
+final class AppState {
+    var selectedTab: NavTab = .setup
+    var config = AppConfig()
+
+    // Environment & Device Status
+    var phoneName: String = "未检测到已配对手机"
+    var phoneAddress: String = "--"
+    var isPhonePaired: Bool = false
+    var isHFPilotInstalled: Bool = false
+    var isMacBluetoothOn: Bool = false
+    var isTunnelAlive: Bool = false
+    var tunnelStatusText: String = "未检测"
+    var hasApiKey: Bool = false
+    var liveLatencyText: String = "未测速"
+    var isTestingLatency: Bool = false
+
+    // Dialer State
+    var dialNumber: String = "+8613800138000"
+    var isCalling: Bool = false
+    var callLogs: [String] = []
+    private var activeProcess: Process?
+
+    // Batch State
+    var batchContacts: [BatchContact] = []
+    var isBatchRunning: Bool = false
+
+    // Recordings
+    var recordings: [CallRecordItem] = []
+    var playingURL: URL?
+    private var activeSound: NSSound?
+
+    let workDir = "~/.local/share/callpilot"
+    let callerScript = "~/.local/share/callpilot/callpilot_cli.py"
+    let phoneJsonPath = "/Users/tom/Library/Application Support/HFPilot/.work/macos-hfp/phone.json"
+    let envFilePath = "/tmp/gemini_live.env"
+    let configPath: URL
+
+    init() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/callpilot")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.configPath = dir.appendingPathComponent("config.json")
+        loadConfig()
+        refreshEnvironment()
+        refreshRecordings()
+    }
+
+    func loadConfig() {
+        if let data = try? Data(contentsOf: configPath),
+           let loaded = try? JSONDecoder().decode(AppConfig.self, from: data) {
+            self.config = loaded
+        }
+        // 自动从 /tmp/gemini_live.env 同步并永久保存 API Key 到 ~/.config/callpilot/config.json
+        if self.config.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let envText = try? String(contentsOfFile: envFilePath, encoding: .utf8) {
+            for line in envText.split(separator: "\n") {
+                let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if s.hasPrefix("GEMINI_API_KEY=") {
+                    let val = s.dropFirst("GEMINI_API_KEY=".count)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                    if !val.isEmpty {
+                        self.config.geminiApiKey = val
+                        saveConfig()
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    func saveConfig() {
+        if let data = try? JSONEncoder().encode(config) {
+            try? data.write(to: configPath)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configPath.path)
+        }
+    }
+
+    func refreshEnvironment() {
+        // 0. Check HFPilot.app dependency
+        isHFPilotInstalled = FileManager.default.fileExists(atPath: "/Applications/HFPilot.app/Contents/Helpers/skywalk-hfp")
+
+        // 1. Check phone.json
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: phoneJsonPath)),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            phoneName = (obj["name"] as? String) ?? "iPhone"
+            phoneAddress = (obj["address"] as? String) ?? "--"
+            isPhonePaired = true
+        } else {
+            phoneName = "未检测到已配对手机"
+            phoneAddress = "--"
+            isPhonePaired = false
+        }
+
+        // 2. Check API Key
+        if !config.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            hasApiKey = true
+        } else if let envText = try? String(contentsOfFile: envFilePath, encoding: .utf8),
+                  envText.contains("GEMINI_API_KEY=") {
+            hasApiKey = true
+        } else {
+            hasApiKey = false
+        }
+
+        // 3. Check macOS Bluetooth & 10808 Tunnel async
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let btOut = Self.runShell("/usr/bin/defaults read /Library/Preferences/com.apple.Bluetooth ControllerPowerState 2>/dev/null || echo 0")
+            let btOn = btOut.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+
+            let sockOut = Self.runShell("/usr/sbin/lsof -i :10808 -P -n 2>/dev/null | grep LISTEN | head -n 1")
+            let tunnelOk = !sockOut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+            DispatchQueue.main.async {
+                self.isMacBluetoothOn = btOn
+                self.isTunnelAlive = tunnelOk
+                self.tunnelStatusText = tunnelOk ? "已连接 (127.0.0.1:10808)" : "未启动（点击一键拉起）"
+            }
+        }
+    }
+
+    func startTunnel() {
+        tunnelStatusText = "正在拉起 your-vps-alias 隧道..."
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = Self.runShell("ssh -fN -o ConnectTimeout=5 -D 127.0.0.1:10808 your-vps-alias")
+            Thread.sleep(forTimeInterval: 1.0)
+            DispatchQueue.main.async {
+                self?.refreshEnvironment()
+            }
+        }
+    }
+
+    func testGeminiLatency() {
+        guard !isTestingLatency else { return }
+        isTestingLatency = true
+        liveLatencyText = "测速中..."
+        let key = config.geminiApiKey
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let py = """
+            import asyncio, json, os, sys, time, websockets
+            sys.path.insert(0, '~/.local/share/callpilot')
+            import gemini_hfp_caller as c
+            if os.environ.get('TEST_KEY'):
+                os.environ['GEMINI_API_KEY'] = os.environ['TEST_KEY']
+            proxy = c.ensure_socks5_tunnel()
+            key = c.load_api_key()
+            async def run():
+                t0 = time.monotonic()
+                kw = {'proxy': proxy} if proxy else {}
+                async with websockets.connect(f'{c.GEMINI_WS_URL}?key={key}', **kw) as ws:
+                    t1 = time.monotonic()
+                    await ws.send(json.dumps({'setup': {'model': c.MODEL, 'generationConfig': {'responseModalities': ['AUDIO']}}}))
+                    resp = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                    t2 = time.monotonic()
+                    if 'setupComplete' in resp:
+                        print(f'连接 {int((t1-t0)*1000)}ms · 握手 {int((t2-t1)*1000)}ms')
+                    else:
+                        print('握手失败')
+            asyncio.run(run())
+            """
+            let cmd = "TEST_KEY=\(Self.shellQuote(key)) python3 -c \(Self.shellQuote(py)) 2>&1 | tail -n 1"
+            let out = Self.runShell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async {
+                self?.isTestingLatency = false
+                self?.liveLatencyText = out.isEmpty ? "测速超时" : out
+                self?.refreshEnvironment()
+            }
+        }
+    }
+
+    func copyToClipboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func openBluetoothSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func setBluetoothPower(_ on: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var toggled = false
+            if let handle = dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth", RTLD_NOW),
+               let sym = dlsym(handle, "IOBluetoothPreferenceSetControllerPowerState") {
+                typealias SetPowerFn = @convention(c) (Int32) -> Void
+                let fn = unsafeBitCast(sym, to: SetPowerFn.self)
+                fn(on ? 1 : 0)
+                toggled = true
+                dlclose(handle)
+            }
+            if !toggled {
+                let val = on ? "1" : "0"
+                _ = Self.runShell("/Applications/HFPilot.app/Contents/Helpers/blueutil --power \(val) 2>/dev/null || true")
+            }
+            Thread.sleep(forTimeInterval: 0.6)
+            DispatchQueue.main.async {
+                self?.refreshEnvironment()
+            }
+        }
+    }
+
+    func startCall(overrideNumber: String? = nil, forceBroadcast: Bool? = nil) {
+        guard !isCalling else { return }
+        saveConfig()
+        let target = (overrideNumber ?? dialNumber).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+
+        let useLive = forceBroadcast.map { !$0 } ?? (config.provider != .edgeBroadcast)
+        isCalling = true
+        callLogs = ["[CallPilot] 启动外呼 -> \(target) (\(useLive ? config.provider.title : "Edge-TTS 广播"))"]
+
+        var args = [callerScript, target]
+        if useLive {
+            args.append("--live")
+            args.append(contentsOf: ["--live-voice", config.liveVoice])
+            args.append(contentsOf: ["--silence-ms", "\(config.silenceMs)"])
+            args.append(contentsOf: ["--prompt", config.livePrompt])
+            if config.recordCalls { args.append("--record") }
+        } else {
+            args.append("--broadcast")
+            args.append(contentsOf: ["--text", config.broadcastText])
+            args.append(contentsOf: ["--tts-voice", config.ttsVoice])
+            args.append(contentsOf: ["--tts-rate", config.ttsRate])
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3"] + args
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONUNBUFFERED"] = "1"
+        if !config.geminiApiKey.isEmpty {
+            env["GEMINI_API_KEY"] = config.geminiApiKey
+        }
+        proc.environment = env
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let str = String(data: data, encoding: .utf8) else { return }
+            let lines = str.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            DispatchQueue.main.async {
+                self?.callLogs.append(contentsOf: lines)
+            }
+        }
+
+        proc.terminationHandler = { [weak self] p in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            DispatchQueue.main.async {
+                self?.isCalling = false
+                self?.activeProcess = nil
+                self?.callLogs.append("[CallPilot] 通话进程结束 (exit \(p.terminationStatus))")
+                self?.refreshRecordings()
+            }
+        }
+
+        do {
+            try proc.run()
+            self.activeProcess = proc
+        } catch {
+            isCalling = false
+            callLogs.append("[ERROR] 启动失败: \(error.localizedDescription)")
+        }
+    }
+
+    func stopCall() {
+        activeProcess?.terminate()
+        activeProcess = nil
+        isCalling = false
+        callLogs.append("[CallPilot] 已手动终止通话")
+    }
+
+    func importExcelContacts() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.spreadsheet, .commaSeparatedText]
+        panel.allowsMultipleSelection = false
+        panel.title = "选择外呼名单 (.xlsx / .csv)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let script = """
+            import json, re, sys
+            path = sys.argv[1]
+            rows = []
+            if path.endswith('.csv'):
+                import csv
+                with open(path, encoding='utf-8-sig') as f:
+                    for r in csv.reader(f):
+                        rows.append(r)
+            else:
+                import openpyxl
+                wb = openpyxl.load_workbook(path, data_only=True)
+                ws = wb.active
+                for r in ws.iter_rows(values_only=True):
+                    rows.append([str(c or '').strip() for c in r])
+            out = []
+            for r in rows[1:]:
+                line = ' '.join(r)
+                m = re.search(r'(1[3-9]\\d{9})', line)
+                if m:
+                    phone = '+86' + m.group(1)
+                    name = next((x for x in r if x and m.group(1) not in x and len(x) <= 8), '未知')
+                    out.append({'name': name, 'phone': phone, 'note': line[:40]})
+            print(json.dumps(out, ensure_ascii=False))
+            """
+            let jsonOut = Self.runShell("python3 -c \(Self.shellQuote(script)) \(Self.shellQuote(url.path))")
+            guard let data = jsonOut.data(using: .utf8),
+                  let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else { return }
+            let contacts = arr.map {
+                BatchContact(name: $0["name"] ?? "未知", phone: $0["phone"] ?? "", note: $0["note"] ?? "")
+            }
+            DispatchQueue.main.async {
+                self?.batchContacts = contacts
+            }
+        }
+    }
+
+    func refreshRecordings() {
+        let recRoot = URL(fileURLWithPath: workDir).appendingPathComponent("logs/call_records")
+        guard let folders = try? FileManager.default.contentsOfDirectory(
+            at: recRoot, includingPropertiesForKeys: [.creationDateKey], options: .skipsHiddenFiles
+        ) else {
+            recordings = []
+            return
+        }
+        var items: [CallRecordItem] = []
+        for folder in folders.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }) {
+            let wav = folder.appendingPathComponent("conversation.wav")
+            if FileManager.default.fileExists(atPath: wav.path) {
+                let attrs = try? FileManager.default.attributesOfItem(atPath: wav.path)
+                let bytes = (attrs?[.size] as? Int64) ?? 0
+                let kb = String(format: "%.1f KB", Double(bytes) / 1024.0)
+                items.append(CallRecordItem(
+                    title: folder.lastPathComponent,
+                    dateText: folder.lastPathComponent.prefix(15).replacingOccurrences(of: "_", with: " "),
+                    wavURL: wav,
+                    folderURL: folder,
+                    sizeText: kb
+                ))
+            }
+        }
+        recordings = items
+    }
+
+    func togglePlay(item: CallRecordItem) {
+        if playingURL == item.wavURL {
+            activeSound?.stop()
+            activeSound = nil
+            playingURL = nil
+            return
+        }
+        activeSound?.stop()
+        if let snd = NSSound(contentsOf: item.wavURL, byReference: true) {
+            snd.play()
+            activeSound = snd
+            playingURL = item.wavURL
+        }
+    }
+
+    static func runShell(_ cmd: String) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-c", cmd]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        try? p.run()
+        p.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}

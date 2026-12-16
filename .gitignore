@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+*.app/
+*.env
+*.wav
+*.mp3
+*.xlsx
+*.csv
+__pycache__/
+logs/
+config.json
