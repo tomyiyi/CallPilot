@@ -92,7 +92,7 @@ struct MainContentView: View {
                 case .records:
                     RecordsView(state: state)
                 case .about:
-                    AboutView()
+                    AboutView(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
