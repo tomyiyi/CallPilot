@@ -28,6 +28,8 @@ final class AppState {
     // Batch State
     var batchContacts: [BatchContact] = []
     var isBatchRunning: Bool = false
+    var batchProgressText: String = ""
+    private var batchStopRequested: Bool = false
 
     // Recordings
     var recordings: [CallRecordItem] = []
@@ -217,6 +219,9 @@ final class AppState {
         var args = [callerScript, target]
         if useLive {
             args.append("--live")
+            if config.provider == .qwenOmni {
+                args.append(contentsOf: ["--provider", "qwen_omni"])
+            }
             args.append(contentsOf: ["--live-voice", config.liveVoice])
             args.append(contentsOf: ["--silence-ms", "\(config.silenceMs)"])
             args.append(contentsOf: ["--prompt", config.livePrompt])
@@ -235,6 +240,9 @@ final class AppState {
         env["PYTHONUNBUFFERED"] = "1"
         if !config.geminiApiKey.isEmpty {
             env["GEMINI_API_KEY"] = config.geminiApiKey
+        }
+        if config.provider == .qwenOmni && !config.customApiKey.isEmpty {
+            env["DASHSCOPE_API_KEY"] = config.customApiKey
         }
         proc.environment = env
 
@@ -275,6 +283,116 @@ final class AppState {
         activeProcess = nil
         isCalling = false
         callLogs.append("[CallPilot] 已手动终止通话")
+    }
+
+    func startBatchQueue(intervalSec: Int = 4, useLive: Bool = false) {
+        guard !isBatchRunning, !isCalling else { return }
+        saveConfig()
+        isBatchRunning = true
+        batchStopRequested = false
+        let indices = batchContacts.indices.filter { batchContacts[$0].selected }
+        guard !indices.isEmpty else {
+            isBatchRunning = false
+            return
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            for (step, idx) in indices.enumerated() {
+                if self.batchStopRequested { break }
+                let contact = self.batchContacts[idx]
+                DispatchQueue.main.async {
+                    self.batchContacts[idx].status = "拨打中..."
+                    self.batchProgressText = "正在拨打 \(step + 1)/\(indices.count)：\(contact.name) (\(contact.phone))"
+                }
+
+                var args = ["python3", self.callerScript, contact.phone]
+                if useLive {
+                    args.append("--live")
+                    if self.config.provider == .qwenOmni { args.append(contentsOf: ["--provider", "qwen_omni"]) }
+                    args.append(contentsOf: ["--prompt", self.config.livePrompt])
+                    if self.config.recordCalls { args.append("--record") }
+                } else {
+                    args.append("--broadcast")
+                    args.append(contentsOf: ["--text", self.config.broadcastText])
+                    args.append(contentsOf: ["--tts-voice", self.config.ttsVoice])
+                    args.append(contentsOf: ["--tts-rate", self.config.ttsRate])
+                }
+
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                proc.arguments = args
+                var env = ProcessInfo.processInfo.environment
+                env["PYTHONUNBUFFERED"] = "1"
+                if !self.config.geminiApiKey.isEmpty { env["GEMINI_API_KEY"] = self.config.geminiApiKey }
+                if !self.config.customApiKey.isEmpty { env["DASHSCOPE_API_KEY"] = self.config.customApiKey }
+                proc.environment = env
+
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = pipe
+                self.activeProcess = proc
+                try? proc.run()
+                proc.waitUntilExit()
+                self.activeProcess = nil
+
+                let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                let finalStatus: String
+                if self.batchStopRequested {
+                    finalStatus = "已手动中止"
+                } else if out.contains("播报完毕") || out.contains("已接通") {
+                    finalStatus = "已接通完成"
+                } else if out.contains("Timeout") || out.contains("超时") {
+                    finalStatus = "无人接听"
+                } else if proc.terminationStatus == 0 {
+                    finalStatus = "已完成"
+                } else {
+                    finalStatus = "拨打失败"
+                }
+
+                DispatchQueue.main.async {
+                    self.batchContacts[idx].status = finalStatus
+                }
+                if step + 1 < indices.count && !self.batchStopRequested {
+                    Thread.sleep(forTimeInterval: TimeInterval(max(2, intervalSec)))
+                }
+            }
+            DispatchQueue.main.async {
+                self.isBatchRunning = false
+                self.batchProgressText = self.batchStopRequested ? "队列已停止" : "全部 \(indices.count) 位联系人外呼结束"
+                self.refreshRecordings()
+            }
+        }
+    }
+
+    func stopBatchQueue() {
+        batchStopRequested = true
+        activeProcess?.terminate()
+        activeProcess = nil
+    }
+
+    func exportBatchResultsExcel() {
+        guard !batchContacts.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.spreadsheet]
+        panel.nameFieldStringValue = "CallPilot_外呼结果_\(Int(Date().timeIntervalSince1970)).xlsx"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let rows = batchContacts.map { [$0.name, $0.phone, $0.status, $0.note] }
+        guard let data = try? JSONSerialization.data(withJSONObject: rows),
+              let jsonStr = String(data: data, encoding: .utf8) else { return }
+        let py = """
+        import json, sys, openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = '外呼结果'
+        ws.append(['姓名', '手机号', '外呼状态', '备注'])
+        for r in json.loads(sys.argv[1]):
+            ws.append(r)
+        wb.save(sys.argv[2])
+        """
+        _ = Self.runShell("python3 -c \(Self.shellQuote(py)) \(Self.shellQuote(jsonStr)) \(Self.shellQuote(url.path))")
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func importExcelContacts() {

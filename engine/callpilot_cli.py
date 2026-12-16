@@ -531,31 +531,237 @@ async def run_live(
         print("[DONE] 本次实时通话已结束并清理完成", flush=True)
 
 
+async def run_qwen_omni(
+    number: str,
+    prompt: str,
+    voice_name: str = "Cherry",
+    silence_ms: int = 400,
+    max_duration: int = 300,
+    record: bool = False,
+):
+    """阿里云通义千问 Qwen-Omni-Turbo-Realtime（国内直连免代理，支持粤语及多方言）"""
+    api_key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("未找到 DASHSCOPE_API_KEY（请在 CallPilot「模型与音色」填入阿里云 DashScope API Key）")
+
+    ws_uri = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen-omni-turbo-realtime"
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    phone, cfg = prepare_phone(buffer_ms=200)
+    await asyncio.sleep(0.3)
+
+    rec_dir = None
+    wav_in = wav_out = None
+    if record:
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        rec_dir = BASE_DIR / "logs" / "call_records" / f"{ts}_{number.lstrip('+')}_qwen"
+        rec_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        print(f"[HFP] 蓝牙连接 {cfg.get('name')} ({cfg['address']})...", flush=True)
+        await phone.start()
+        call_id = phone.outgoing_call()
+        print(f"[HFP] 正在拨打 {number}（国内直连 Qwen-Omni Realtime）...", flush=True)
+        await phone.dial(number, call_id)
+
+        t0 = time.monotonic()
+        async with websockets.connect(ws_uri, additional_headers=headers, max_size=8 * 1024 * 1024, ping_interval=20) as ws:
+            await ws.send(json.dumps({
+                "type": "session.update",
+                "session": {
+                    "modalities": ["audio", "text"],
+                    "voice": voice_name,
+                    "input_audio_format": "pcm16",
+                    "output_audio_format": "pcm16",
+                    "instructions": prompt,
+                    "turn_detection": {
+                        "type": "server_vad",
+                        "threshold": 0.5,
+                        "silence_duration_ms": silence_ms,
+                    },
+                },
+            }))
+            print(f"[QWEN] 通义千问直连就绪 ({(time.monotonic()-t0)*1000:.0f}ms, 免代理)", flush=True)
+
+            print("[HFP] 等待对方接听 (最多 35 秒)...", flush=True)
+            await phone.wait(lambda: phone.state.get("call") == 1, 35)
+            await phone.wait(lambda: phone.state.get("rate") in (8000, 16000), 10)
+            sco_rate = phone.state.get("rate") or 16000
+            await phone.request("audio-start", int(call_id), rate=sco_rate)
+            print(f"[HFP] 已接通 ({sco_rate}Hz)！进入通义千问实时通话...", flush=True)
+
+            if record and rec_dir:
+                wav_in = wave.open(str(rec_dir / "caller.wav"), "wb")
+                wav_in.setnchannels(1); wav_in.setsampwidth(2); wav_in.setframerate(sco_rate)
+                wav_out = wave.open(str(rec_dir / "assistant.wav"), "wb")
+                wav_out.setnchannels(1); wav_out.setsampwidth(2); wav_out.setframerate(sco_rate)
+
+            await ws.send(json.dumps({
+                "type": "response.create",
+                "response": {"modalities": ["audio", "text"], "instructions": "电话已接通，请用一句简短自然的话向对方打招呼。"},
+            }))
+
+            frame_bytes = (sco_rate // 50) * 2
+            silence_frame = bytes(frame_bytes)
+            up_resampler = StatefulResampler(sco_rate, 16000)
+            down_resampler = StatefulResampler(24000, sco_rate)
+            withheld = phone.playback_frames - phone.playback_target_frames
+
+            loop = asyncio.get_running_loop()
+            stop_ev = asyncio.Event()
+            credit_ev = asyncio.Event()
+            outgoing: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
+            pcm_state = {"epoch": None, "credits": 0, "sent": 0, "primed": False}
+
+            async def hfp_recv():
+                mic_buf = bytearray()
+                while not stop_ev.is_set():
+                    if phone.state.get("call") != 1:
+                        print("[HFP] 对方已挂断", flush=True)
+                        stop_ev.set()
+                        break
+                    try:
+                        pkt = await asyncio.wait_for(loop.sock_recv(phone.pcm, 1024), timeout=0.2)
+                    except asyncio.TimeoutError:
+                        continue
+                    except Exception:
+                        stop_ev.set()
+                        break
+                    if not pkt:
+                        continue
+                    kind = pkt[0]
+                    if kind == 3 and len(pkt) == 9:
+                        ep, cr = struct.unpack("<II", pkt[1:9])
+                        if ep != pcm_state["epoch"]:
+                            pcm_state["epoch"] = ep; pcm_state["sent"] = 0; pcm_state["primed"] = False
+                        pcm_state["credits"] = cr
+                        credit_ev.set()
+                    elif kind == 1 and len(pkt) > 9:
+                        raw = pkt[9:]
+                        if wav_in:
+                            wav_in.writeframesraw(raw)
+                        mic_buf.extend(up_resampler.feed(raw))
+                        if len(mic_buf) >= 1280:
+                            chunk = bytes(mic_buf); mic_buf.clear()
+                            await ws.send(json.dumps({
+                                "type": "input_audio_buffer.append",
+                                "audio": base64.b64encode(chunk).decode("ascii"),
+                            }))
+
+            async def qwen_recv():
+                out_buf = bytearray()
+                async for raw_msg in ws:
+                    if stop_ev.is_set():
+                        break
+                    msg = json.loads(raw_msg)
+                    t = msg.get("type", "")
+                    if t == "input_audio_buffer.speech_started":
+                        out_buf.clear()
+                        while not outgoing.empty():
+                            try: outgoing.get_nowait()
+                            except asyncio.QueueEmpty: break
+                        pcm_state["primed"] = False
+                        print("[QWEN] 检测到插话，已清空缓冲", flush=True)
+                    elif t == "response.audio.delta" and msg.get("delta"):
+                        pcm_24k = base64.b64decode(msg["delta"])
+                        out_buf.extend(down_resampler.feed(pcm_24k))
+                        while len(out_buf) >= frame_bytes:
+                            frame = bytes(out_buf[:frame_bytes]); del out_buf[:frame_bytes]
+                            if outgoing.full():
+                                try: outgoing.get_nowait()
+                                except asyncio.QueueEmpty: pass
+                            outgoing.put_nowait(frame)
+
+            async def hfp_play():
+                prefill = max(2, phone.output_prefill_frames)
+                start_ts = time.monotonic()
+                while not stop_ev.is_set():
+                    if time.monotonic() - start_ts > max_duration:
+                        stop_ev.set(); break
+                    try:
+                        await asyncio.wait_for(credit_ev.wait(), timeout=0.1)
+                    except asyncio.TimeoutError:
+                        continue
+                    credit_ev.clear()
+                    while pcm_state["epoch"] is not None and pcm_state["sent"] < pcm_state["credits"] - withheld:
+                        if stop_ev.is_set(): break
+                        if not pcm_state["primed"] and outgoing.qsize() >= prefill:
+                            pcm_state["primed"] = True
+                        if pcm_state["primed"]:
+                            buffered = phone.playback_frames - (pcm_state["credits"] - pcm_state["sent"])
+                            wait = max(0.005, buffered * 0.02 - 0.04)
+                            try:
+                                frame = await asyncio.wait_for(outgoing.get(), timeout=wait)
+                            except asyncio.TimeoutError:
+                                pcm_state["primed"] = False; frame = silence_frame
+                        else:
+                            frame = silence_frame
+                        if wav_out:
+                            wav_out.writeframesraw(frame)
+                        await loop.sock_sendall(phone.pcm, struct.pack("<I", pcm_state["epoch"]) + frame)
+                        pcm_state["sent"] += 1
+
+            tasks = [asyncio.create_task(hfp_recv()), asyncio.create_task(qwen_recv()), asyncio.create_task(hfp_play())]
+            try:
+                await stop_ev.wait()
+            finally:
+                for task in tasks: task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                try: await phone.hangup(call_id)
+                except Exception: pass
+    finally:
+        if wav_in: wav_in.close()
+        if wav_out: wav_out.close()
+        if record and rec_dir and (rec_dir / "caller.wav").exists():
+            try:
+                from voice_agent.skywalk_audio import mix_recordings
+                mix_recordings(rec_dir)
+                print(f"[REC] 已保存混音录音: {rec_dir / 'conversation.wav'}", flush=True)
+            except Exception:
+                pass
+        try: await phone.stop()
+        except Exception: pass
+        print("[DONE] 通义千问通话已结束并清理完成", flush=True)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="M5 Mac 蓝牙 HFP AI 外呼工具 v2.0")
     ap.add_argument("number", nargs="?", default="+8613800138000")
-    ap.add_argument("--live", action="store_true", help="启用 Google Gemini Live 双向实时对话模式")
+    ap.add_argument("--live", action="store_true", help="启用双向实时对话模式 (Gemini Live / Qwen-Omni)")
+    ap.add_argument("--provider", default="gemini_live", choices=["gemini_live", "qwen_omni"], help="实时语音模型引擎")
     ap.add_argument("--broadcast", action="store_true", help="启用本机 Edge-TTS 0延迟广播模式（默认）")
     ap.add_argument("--text", default=DEFAULT_NOTICE, help="广播模式播报文案")
     ap.add_argument("--tts-voice", default="zh-CN-XiaoxiaoNeural", help="Edge-TTS 音色")
     ap.add_argument("--tts-rate", default="+15%", help="Edge-TTS 语速")
     ap.add_argument("--prompt", default=DEFAULT_LIVE_PROMPT, help="Live 模式系统提示词")
-    ap.add_argument("--live-voice", default="Aoede", help="Gemini Live 预设音色 (Aoede/Kore/Puck/Charon/Fenrir)")
+    ap.add_argument("--live-voice", default="Aoede", help="预设音色 (Gemini: Aoede/Kore; Qwen: Cherry/Ethan)")
     ap.add_argument("--silence-ms", type=int, default=400, help="VAD 静音判停毫秒数")
     ap.add_argument("--max-duration", type=int, default=300, help="Live 模式最大通话秒数")
     ap.add_argument("--record", action="store_true", help="自动保存双轨与混音通话录音")
     args = ap.parse_args()
 
     if args.live:
-        asyncio.run(
-            run_live(
-                number=args.number,
-                prompt=args.prompt,
-                voice_name=args.live_voice,
-                silence_ms=args.silence_ms,
-                max_duration=args.max_duration,
-                record=args.record,
+        if args.provider == "qwen_omni":
+            asyncio.run(
+                run_qwen_omni(
+                    number=args.number,
+                    prompt=args.prompt,
+                    voice_name=args.live_voice if args.live_voice in ("Cherry", "Serena", "Ethan", "Chelsie") else "Cherry",
+                    silence_ms=args.silence_ms,
+                    max_duration=args.max_duration,
+                    record=args.record,
+                )
             )
-        )
+        else:
+            asyncio.run(
+                run_live(
+                    number=args.number,
+                    prompt=args.prompt,
+                    voice_name=args.live_voice,
+                    silence_ms=args.silence_ms,
+                    max_duration=args.max_duration,
+                    record=args.record,
+                )
+            )
     else:
         asyncio.run(run_broadcast(args.number, args.text, args.tts_voice, args.tts_rate))

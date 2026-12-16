@@ -78,6 +78,17 @@ private struct ReleaseNote: Identifiable {
 
 private let callPilotReleases: [ReleaseNote] = [
     ReleaseNote(
+        id: "v1.1.0",
+        version: "v1.1.0",
+        date: "2026-12-16",
+        headline: "批量队列连打 + 导出 Excel + 通义千问免代理粤语引擎",
+        items: [
+            ("新增", .green, "吸收 Dograh / Bolna：批量外呼支持一键队列自动连打、自定义间隔、实时状态胶囊与导出 Excel 结果"),
+            ("新增", .green, "底层正式接通阿里云通义千问 Qwen-Omni Realtime（国内直连免代理，支持粤语及多方言）"),
+            ("新增", .green, "吸收 XiaoZhi / Pipecat：拨号台内置高频话术模板一键切换（活动回访 / 广州粤语 / 自由对话）")
+        ]
+    ),
+    ReleaseNote(
         id: "v1.0.0",
         version: "v1.0.0",
         date: "2026-12-16",
@@ -113,7 +124,7 @@ struct AboutView: View {
     private let releasesURL = "https://github.com/tomyiyi/CallPilot/releases"
     private let issuesURL = "https://github.com/tomyiyi/CallPilot/issues"
     private let hfpilotReleasesURL = "https://github.com/maratsarbasov/HFPilot/releases"
-    private let currentVersion = "1.0.0"
+    private let currentVersion = "1.1.0"
 
     private static let cachedLogo: NSImage? = {
         if let path = Bundle.main.path(forResource: "logo", ofType: "png"),
