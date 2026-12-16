@@ -92,12 +92,22 @@ private let callPilotReleases: [ReleaseNote] = [
     )
 ]
 
+struct RadarItem: Codable {
+    let tag: String
+    let stars: Int
+    let publishedAt: String
+    let title: String
+}
+
 struct AboutView: View {
     @Bindable var state: AppState
     @AppStorage("callpilot_hide_star_banner") private var hideStarBanner: Bool = false
     @State private var showChangelogSheet: Bool = false
     @State private var checkStatusText: String = ""
     @State private var isCheckingUpdate: Bool = false
+    @State private var radarMap: [String: RadarItem] = [:]
+    @State private var isScanningRadar: Bool = false
+    @State private var radarStatus: String = ""
 
     private let repoURL = "https://github.com/tomyiyi/CallPilot"
     private let releasesURL = "https://github.com/tomyiyi/CallPilot/releases"
@@ -304,21 +314,41 @@ struct AboutView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.black.opacity(0.07)))
                 }
 
-                // 3. 开源生态致敬网格（2 列，完整收录参考项目）
+                // 3. 开源生态致敬与竞品更新雷达（2 列，完整收录参考项目）
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("开源生态致敬（持续跟进学习）", systemImage: "heart.text.square.fill")
+                        Label("开源生态致敬 & 竞品更新雷达", systemImage: "radar")
                             .font(.system(size: 14, weight: .semibold))
+                        if !radarStatus.isEmpty {
+                            Text(radarStatus)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
-                        Text("点击卡片直达 GitHub 仓库")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        Button {
+                            scanCompetitorRadar()
+                        } label: {
+                            HStack(spacing: 4) {
+                                if isScanningRadar {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.system(size: 11))
+                                }
+                                Text(isScanningRadar ? "扫描 GitHub 中..." : "扫描竞品最新动态")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isScanningRadar)
                     }
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(callPilotReferences) { ref in
+                            let radar = radarMap[ref.repoSlug]
                             Button {
-                                openURL("https://github.com/\(ref.repoSlug)")
+                                openURL("https://github.com/\(ref.repoSlug)/releases")
                             } label: {
                                 HStack(alignment: .top, spacing: 10) {
                                     Image(systemName: ref.icon)
@@ -327,21 +357,42 @@ struct AboutView: View {
                                         .frame(width: 28, height: 28)
                                         .background(Color.blue.opacity(0.09))
                                         .clipShape(RoundedRectangle(cornerRadius: 7))
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 6) {
                                             Text(ref.name)
                                                 .font(.system(size: 13, weight: .semibold))
                                                 .foregroundStyle(.primary)
-                                            Text(ref.repoSlug)
-                                                .font(.system(size: 10.5, design: .monospaced))
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
+                                            if let radar {
+                                                Text("★ \(radar.stars)")
+                                                    .font(.system(size: 10, design: .monospaced))
+                                                    .foregroundStyle(.orange)
+                                                if !radar.tag.isEmpty {
+                                                    Text(radar.tag)
+                                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1)
+                                                        .background(Color.green.opacity(0.14))
+                                                        .foregroundStyle(.green)
+                                                        .clipShape(Capsule())
+                                                }
+                                            } else {
+                                                Text(ref.repoSlug)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
                                         }
                                         Text(ref.learned)
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(.secondary)
                                             .multilineTextAlignment(.leading)
                                             .fixedSize(horizontal: false, vertical: true)
+                                        if let radar, !radar.title.isEmpty {
+                                            Text("最新动态（\(radar.publishedAt)）：\(radar.title) → 点击评估引入")
+                                                .font(.system(size: 10.5, weight: .medium))
+                                                .foregroundStyle(.blue)
+                                                .lineLimit(1)
+                                        }
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -407,6 +458,48 @@ struct AboutView: View {
                 } else {
                     self.checkStatusText = "当前版本 v\(self.currentVersion)（仓库发布 Release 后将自动检测更新）"
                 }
+            }
+        }
+    }
+
+    private func scanCompetitorRadar() {
+        guard !isScanningRadar else { return }
+        isScanningRadar = true
+        radarStatus = "正在拉取 8 个竞品仓库..."
+        let slugs = callPilotReferences.map(\.repoSlug)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let py = """
+            import json, sys, urllib.request
+            slugs = json.loads(sys.argv[1])
+            out = {}
+            for s in slugs:
+                try:
+                    req = urllib.request.Request(f'https://api.github.com/repos/{s}', headers={'User-Agent': 'CallPilot'})
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        repo = json.loads(r.read())
+                    stars = repo.get('stargazers_count', 0)
+                    tag, pub, title = '', (repo.get('pushed_at') or '')[:10], ''
+                    try:
+                        req2 = urllib.request.Request(f'https://api.github.com/repos/{s}/releases/latest', headers={'User-Agent': 'CallPilot'})
+                        with urllib.request.urlopen(req2, timeout=5) as r2:
+                            rel = json.loads(r2.read())
+                        tag = rel.get('tag_name') or ''
+                        pub = (rel.get('published_at') or pub)[:10]
+                        title = (rel.get('name') or tag)[:42]
+                    except Exception:
+                        pass
+                    out[s] = {'tag': tag, 'stars': stars, 'publishedAt': pub, 'title': title}
+                except Exception:
+                    pass
+            print(json.dumps(out, ensure_ascii=False))
+            """
+            let slugsJson = (try? String(data: JSONEncoder().encode(slugs), encoding: .utf8)) ?? "[]"
+            let raw = AppState.runShell("python3 -c \(AppState.shellQuote(py)) \(AppState.shellQuote(slugsJson)) 2>/dev/null")
+            let parsed = (raw.data(using: .utf8).flatMap { try? JSONDecoder().decode([String: RadarItem].self, from: $0) }) ?? [:]
+            DispatchQueue.main.async {
+                self.isScanningRadar = false
+                self.radarMap = parsed
+                self.radarStatus = parsed.isEmpty ? "扫描受限（稍后再试）" : "已同步 \(parsed.count) 个项目最新 Release"
             }
         }
     }
