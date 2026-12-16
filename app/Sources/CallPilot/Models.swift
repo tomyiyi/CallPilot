@@ -73,7 +73,7 @@ enum VoiceProvider: String, CaseIterable, Identifiable, Codable {
 
     var defaultModelId: String {
         switch self {
-        case .geminiLive: return "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        case .geminiLive: return "models/gemini-4-live"
         case .edgeBroadcast: return "zh-CN-XiaoxiaoNeural"
         case .qwenOmni: return "qwen-omni-turbo-realtime"
         case .doubaoRealtime: return "doubao-realtime-voice"

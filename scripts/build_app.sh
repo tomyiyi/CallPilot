@@ -12,6 +12,8 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp .build/release/CallPilot "$APP_DIR/Contents/MacOS/CallPilot"
 cp "$ROOT/app/Resources/logo.png" "$APP_DIR/Contents/Resources/logo.png"
 cp "$ROOT/app/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+rm -rf "$APP_DIR/Contents/Resources/engine"
+cp -R "$ROOT/engine" "$APP_DIR/Contents/Resources/engine"
 
 cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -36,9 +36,16 @@ final class AppState {
     var playingURL: URL?
     private var activeSound: NSSound?
 
-    let workDir = "~/.local/share/callpilot"
-    let callerScript = "~/.local/share/callpilot/callpilot_cli.py"
-    let phoneJsonPath = "/Users/tom/Library/Application Support/HFPilot/.work/macos-hfp/phone.json"
+    let workDir: String = {
+        if let res = Bundle.main.resourceURL?.appendingPathComponent("engine"),
+           FileManager.default.fileExists(atPath: res.appendingPathComponent("callpilot_cli.py").path) {
+            return res.path
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/callpilot").path
+    }()
+    var callerScript: String { (workDir as NSString).appendingPathComponent("callpilot_cli.py") }
+    let phoneJsonPath = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/HFPilot/.work/macos-hfp/phone.json").path
     let envFilePath = "/tmp/gemini_live.env"
     let configPath: URL
 

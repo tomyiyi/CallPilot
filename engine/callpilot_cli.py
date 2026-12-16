@@ -26,6 +26,7 @@ import base64
 from datetime import datetime
 from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -44,14 +45,174 @@ sys.path.insert(0, str(BASE_DIR / "hfp_core"))
 from voice_agent.skywalk import SkywalkPhone
 
 SKYWALK_BIN = "/Applications/HFPilot.app/Contents/Helpers/skywalk-hfp"
-PHONE_JSON = "/Users/tom/Library/Application Support/HFPilot/.work/macos-hfp/phone.json"
-BOND_DIR = "/Users/tom/Library/Application Support/HFPilot/.work/macos-hfp"
+BOND_DIR = str(Path.home() / "Library" / "Application Support" / "HFPilot" / ".work" / "macos-hfp")
+PHONE_JSON = str(Path(BOND_DIR) / "phone.json")
 ENV_FILE = "/tmp/gemini_live.env"
-MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+MODEL = os.environ.get("CALLPILOT_GEMINI_MODEL", "models/gemini-4-live")
 GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 )
+
+DTMF_FREQS = {
+    "1": (697, 1209), "2": (697, 1336), "3": (697, 1477), "A": (697, 1633),
+    "4": (770, 1209), "5": (770, 1336), "6": (770, 1477), "B": (770, 1633),
+    "7": (852, 1209), "8": (852, 1336), "9": (852, 1477), "C": (852, 1633),
+    "*": (941, 1209), "0": (941, 1336), "#": (941, 1477), "D": (941, 1633),
+}
+
+
+def generate_dtmf_pcm(digits: str, sample_rate: int = 16000, tone_ms: int = 160, gap_ms: int = 80) -> bytes:
+    """生成标准带内 DTMF 双音多频 16-bit LE Mono PCM（源自 pipecat audio/dtmf 思路），用于 IVR 按键导航。"""
+    out = bytearray()
+    tone_samples = max(1, int(sample_rate * tone_ms / 1000))
+    gap_bytes = bytes(max(0, int(sample_rate * gap_ms / 1000)) * 2)
+    amp = 10000.0  # 温和电平，避免在 SCO 8k/16k 信道削波
+    for ch in str(digits or "").upper():
+        pair = DTMF_FREQS.get(ch)
+        if not pair:
+            continue
+        f1, f2 = pair
+        for i in range(tone_samples):
+            t = i / sample_rate
+            # 10ms 淡入淡出包络，消除按键爆音
+            env = 1.0
+            fade = min(tone_samples // 8, int(sample_rate * 0.008))
+            if fade > 0:
+                if i < fade:
+                    env = i / fade
+                elif i >= tone_samples - fade:
+                    env = (tone_samples - 1 - i) / fade
+            val = int(max(-32767, min(32767, env * amp * (math.sin(2.0 * math.pi * f1 * t) + math.sin(2.0 * math.pi * f2 * t)))))
+            out.extend(struct.pack("<h", val))
+        out.extend(gap_bytes)
+    return bytes(out)
+
+
+class CallJournal:
+    """流式通话日志与转写落盘器（源自 HFPilot voice_agent/journal.py）。"""
+    def __init__(self, record_dir: Path, number: str, provider: str, model: str):
+        self.record_dir = record_dir
+        self.record_dir.mkdir(parents=True, exist_ok=True)
+        self.number = number
+        self.provider = provider
+        self.model = model
+        self.started_at = time.time()
+        self.events_path = record_dir / "events.jsonl"
+        self.transcript_jsonl_path = record_dir / "transcript.jsonl"
+        self.turns: list[dict] = []
+        self.end_reason = ""
+        self.resumption_handle = ""
+
+    def log_event(self, kind: str, **payload) -> None:
+        entry = {
+            "ts": round(time.time() - self.started_at, 3),
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "kind": kind,
+            **payload,
+        }
+        with self.events_path.open("a", encoding="utf-8") as fp:
+            fp.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            fp.flush()
+
+    def append_transcript(self, speaker: str, text: str) -> None:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return
+        now_rel = round(time.time() - self.started_at, 3)
+        if self.turns and self.turns[-1]["speaker"] == speaker and (now_rel - self.turns[-1]["ts"]) <= 2.0:
+            self.turns[-1]["text"] = (self.turns[-1]["text"] + " " + cleaned).strip()
+            self.turns[-1]["ts"] = now_rel
+        else:
+            self.turns.append({"speaker": speaker, "text": cleaned, "ts": now_rel})
+        with self.transcript_jsonl_path.open("a", encoding="utf-8") as fp:
+            fp.write(json.dumps({"ts": now_rel, "speaker": speaker, "text": cleaned}, ensure_ascii=False) + "\n")
+            fp.flush()
+
+    def finalize(self, end_reason: str = "") -> Path:
+        if end_reason:
+            self.end_reason = end_reason
+        duration_sec = round(max(0.0, time.time() - self.started_at), 1)
+        lines = [f"[{t['ts']:6.1f}s] {t['speaker']}: {t['text']}" for t in self.turns]
+        (self.record_dir / "transcript.txt").write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        summary = {
+            "number": self.number,
+            "provider": self.provider,
+            "model": self.model,
+            "duration_sec": duration_sec,
+            "turn_count": len(self.turns),
+            "end_reason": self.end_reason or "completed",
+            "ended_at": datetime.now().isoformat(timespec="seconds"),
+            "preview": " / ".join(f"{t['speaker']}: {t['text'][:40]}" for t in self.turns[:4]),
+        }
+        out_path = self.record_dir / "summary.json"
+        out_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        return out_path
+
+
+def build_gemini_setup_msg(
+    prompt: str,
+    voice_name: str = "Aoede",
+    silence_ms: int = 550,
+    model: str = MODEL,
+    resumption_handle: str = "",
+) -> dict:
+    """构建 Gemini Live P0 生产级 setup 消息（双轨转写 + 上下文压缩 + 会话续传 + end_call/send_dtmf）。"""
+    setup: dict = {
+        "model": model,
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice_name}
+                }
+            },
+        },
+        "systemInstruction": {"parts": [{"text": prompt}]},
+        "inputAudioTranscription": {},
+        "outputAudioTranscription": {},
+        "contextWindowCompression": {"slidingWindow": {}},
+        "sessionResumption": {"handle": resumption_handle} if resumption_handle else {},
+        "realtimeInputConfig": {
+            "automaticActivityDetection": {
+                "disabled": False,
+                "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                "prefixPaddingMs": 120,
+                "silenceDurationMs": max(300, int(silence_ms)),
+            }
+        },
+        "tools": [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": "end_call",
+                        "description": "当对方表示要挂断或通话自然结束时，先简短道别，再调用此工具挂断电话。",
+                        "parameters": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "reason": {"type": "STRING", "description": "挂断原因"},
+                                "farewell": {"type": "STRING", "description": "最后一句简短道别语"},
+                            },
+                            "required": ["reason"],
+                        },
+                    },
+                    {
+                        "name": "send_dtmf",
+                        "description": "当电话进入语音导航(IVR)提示按数字键(如按1转人工、按#确认)时发送按键音。",
+                        "parameters": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "digits": {"type": "STRING", "description": "要按的数字或符号，如 '1' 或 '0#'"}
+                            },
+                            "required": ["digits"],
+                        },
+                    },
+                ]
+            }
+        ],
+    }
+    return {"setup": setup}
 
 DEFAULT_NOTICE = (
     "您好！这里是智能通知中心。"
@@ -102,26 +263,31 @@ def load_api_key() -> str:
     raise RuntimeError(f"未找到 GEMINI_API_KEY（环境变量或 {ENV_FILE}）")
 
 
-def ensure_socks5_tunnel(port: int = 10808, host_alias: str = "your-vps-alias") -> str:
-    """检查本地 SOCKS5 隧道是否存活，未启动则自动拉起"""
-    def is_open() -> bool:
+def ensure_socks5_tunnel(port: int = 10808, host_alias: str = "") -> str:
+    """优先复用本机已存活的 SOCKS5/Clash 代理端口，仅在显式配置 SSH 别名时拉起隧道。"""
+    def is_open(p: int) -> bool:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            return s.connect_ex(("127.0.0.1", port)) == 0
+            s.settimeout(0.4)
+            return s.connect_ex(("127.0.0.1", p)) == 0
 
-    if not is_open():
-        print(f"[NET] 本地 {port} 隧道未启动，正在自动拉起 ssh -fN -D 127.0.0.1:{port} {host_alias} ...", flush=True)
+    if is_open(port):
+        return f"socks5h://127.0.0.1:{port}"
+    alias = (host_alias or os.environ.get("CALLPILOT_SSH_TUNNEL_HOST", "")).strip()
+    if alias and alias != "your-vps-alias":
+        print(f"[NET] 本地 {port} 隧道未启动，正在自动拉起 ssh -fN -D 127.0.0.1:{port} {alias} ...", flush=True)
         subprocess.run(
-            ["ssh", "-fN", "-o", "ConnectTimeout=5", "-D", f"127.0.0.1:{port}", host_alias],
+            ["ssh", "-fN", "-o", "ConnectTimeout=5", "-D", f"127.0.0.1:{port}", alias],
             check=False,
         )
         for _ in range(20):
-            if is_open():
-                break
+            if is_open(port):
+                return f"socks5h://127.0.0.1:{port}"
             time.sleep(0.2)
-    if is_open():
-        return f"socks5h://127.0.0.1:{port}"
-    print("[NET] 警告：10808 隧道未就绪，回退直连/系统代理", flush=True)
+    # 兜底检测本机 Clash Verge 混合端口（7897 / 7890）
+    for fallback_port in (7897, 7890):
+        if is_open(fallback_port):
+            return f"socks5h://127.0.0.1:{fallback_port}"
+    print("[NET] 未检测到本地 SOCKS5 代理端口，回退直连/系统代理", flush=True)
     return ""
 
 
@@ -254,29 +420,31 @@ async def run_live(
     number: str,
     prompt: str,
     voice_name: str = "Aoede",
-    silence_ms: int = 400,
+    silence_ms: int = 550,
     max_duration: int = 300,
     record: bool = False,
+    model: str = MODEL,
+    idle_timeout: int = 25,
 ):
     api_key = load_api_key()
-    proxy_url = ensure_socks5_tunnel(10808, "your-vps-alias")
+    proxy_url = ensure_socks5_tunnel(10808)
     ws_uri = f"{GEMINI_WS_URL}?key={api_key}"
 
     phone, cfg = prepare_phone(buffer_ms=200)
     await asyncio.sleep(0.3)
 
-    rec_dir = None
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    rec_dir = BASE_DIR / "logs" / "call_records" / f"{ts}_{number.lstrip('+')}"
+    journal = CallJournal(rec_dir, number=number, provider="gemini_live", model=model)
+    journal.log_event("dial_init", proxy=proxy_url or "direct")
     wav_in = wav_out = None
-    if record:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        rec_dir = BASE_DIR / "logs" / "call_records" / f"{ts}_{number.lstrip('+')}"
-        rec_dir.mkdir(parents=True, exist_ok=True)
+    end_reason = "completed"
 
     try:
         print(f"[HFP] 蓝牙连接 {cfg.get('name')} ({cfg['address']})...", flush=True)
         await phone.start()
         call_id = phone.outgoing_call()
-        print(f"[HFP] 正在拨打 {number}（响铃期同步预连 Gemini Live）...", flush=True)
+        print(f"[HFP] 正在拨打 {number}（响铃期同步预连 {model}）...", flush=True)
         await phone.dial(number, call_id)
 
         # 响铃期并行预连 Gemini Live WebSocket
@@ -286,51 +454,18 @@ async def run_live(
             connect_kwargs["proxy"] = proxy_url
 
         async with websockets.connect(ws_uri, **connect_kwargs) as ws:
-            setup_msg = {
-                "setup": {
-                    "model": MODEL,
-                    "generationConfig": {
-                        "responseModalities": ["AUDIO"],
-                        "speechConfig": {
-                            "voiceConfig": {
-                                "prebuiltVoiceConfig": {"voiceName": voice_name}
-                            }
-                        },
-                    },
-                    "systemInstruction": {"parts": [{"text": prompt}]},
-                    "realtimeInputConfig": {
-                        "automaticActivityDetection": {
-                            "disabled": False,
-                            "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                            "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-                            "prefixPaddingMs": 100,
-                            "silenceDurationMs": silence_ms,
-                        }
-                    },
-                    "tools": [
-                        {
-                            "functionDeclarations": [
-                                {
-                                    "name": "end_call",
-                                    "description": "当对方表示要挂断或通话自然结束时，调用此工具挂断电话。",
-                                    "parameters": {
-                                        "type": "OBJECT",
-                                        "properties": {
-                                            "reason": {"type": "STRING", "description": "挂断原因"}
-                                        },
-                                        "required": ["reason"],
-                                    },
-                                }
-                            ]
-                        }
-                    ],
-                }
-            }
+            setup_msg = build_gemini_setup_msg(
+                prompt=prompt,
+                voice_name=voice_name,
+                silence_ms=silence_ms,
+                model=model,
+            )
             await ws.send(json.dumps(setup_msg))
             setup_resp = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
             if "setupComplete" not in setup_resp:
                 raise RuntimeError(f"Gemini Live setup 失败: {setup_resp}")
-            print(f"[LIVE] Gemini Live 预连就绪 ({(time.monotonic()-t0)*1000:.0f}ms, proxy={proxy_url or 'direct'})", flush=True)
+            print(f"[LIVE] Gemini Live 预连就绪 ({(time.monotonic()-t0)*1000:.0f}ms, model={model}, proxy={proxy_url or 'direct'})", flush=True)
+            journal.log_event("setup_complete", latency_ms=round((time.monotonic() - t0) * 1000))
 
             print("[HFP] 等待对方接听 (最多 35 秒)...", flush=True)
             await phone.wait(lambda: phone.state.get("call") == 1, 35)
@@ -338,8 +473,9 @@ async def run_live(
             sco_rate = phone.state.get("rate") or 16000
             await phone.request("audio-start", int(call_id), rate=sco_rate)
             print(f"[HFP] 已接通 ({sco_rate}Hz)！进入双向实时语音对话...", flush=True)
+            journal.log_event("answered", sco_rate=sco_rate)
 
-            if record and rec_dir:
+            if record:
                 wav_in = wave.open(str(rec_dir / "caller.wav"), "wb")
                 wav_in.setnchannels(1); wav_in.setsampwidth(2); wav_in.setframerate(sco_rate)
                 wav_out = wave.open(str(rec_dir / "assistant.wav"), "wb")
@@ -362,15 +498,30 @@ async def run_live(
             loop = asyncio.get_running_loop()
             stop_ev = asyncio.Event()
             credit_ev = asyncio.Event()
-            outgoing: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
+            outgoing: asyncio.Queue[bytes] = asyncio.Queue(maxsize=60)
             pcm_state = {"epoch": None, "credits": 0, "sent": 0, "primed": False}
             hangup_deadline = {"ts": None}
+            activity_state = {"last_active": time.monotonic(), "idle_nudged": False}
+
+            def enqueue_pcm_frames(pcm_sco: bytes) -> None:
+                for off in range(0, len(pcm_sco), frame_bytes):
+                    chunk = pcm_sco[off:off + frame_bytes]
+                    if len(chunk) < frame_bytes:
+                        chunk = chunk + bytes(frame_bytes - len(chunk))
+                    if outgoing.full():
+                        try:
+                            outgoing.get_nowait()
+                        except asyncio.QueueEmpty:
+                            pass
+                    outgoing.put_nowait(chunk)
 
             async def hfp_recv_and_send_gemini():
+                nonlocal end_reason
                 mic_buf = bytearray()
                 while not stop_ev.is_set():
                     if phone.state.get("call") != 1:
                         print("[HFP] 对方已挂断", flush=True)
+                        end_reason = "remote_hangup"
                         stop_ev.set()
                         break
                     try:
@@ -411,15 +562,34 @@ async def run_live(
                             }))
 
             async def gemini_recv():
+                nonlocal end_reason
                 out_buf = bytearray()
                 async for raw_msg in ws:
                     if stop_ev.is_set():
                         break
                     msg = json.loads(raw_msg)
+                    sru = msg.get("sessionResumptionUpdate")
+                    if sru and sru.get("newHandle"):
+                        journal.resumption_handle = str(sru["newHandle"])
+                        journal.log_event("session_resumption_update")
+                    if msg.get("goAway"):
+                        journal.log_event("go_away", detail=msg.get("goAway"))
+                        print(f"[LIVE] 收到服务端 goAway 预警: {msg.get('goAway')}", flush=True)
                     sc = msg.get("serverContent")
                     if sc:
+                        in_tr = (sc.get("inputTranscription") or {}).get("text")
+                        if in_tr:
+                            activity_state["last_active"] = time.monotonic()
+                            activity_state["idle_nudged"] = False
+                            journal.append_transcript("对方", in_tr)
+                            print(f"[对方] {in_tr}", flush=True)
+                        out_tr = (sc.get("outputTranscription") or {}).get("text")
+                        if out_tr:
+                            activity_state["last_active"] = time.monotonic()
+                            journal.append_transcript("助手", out_tr)
+                            print(f"[助手] {out_tr}", flush=True)
                         if sc.get("interrupted"):
-                            # 秒级打断：立即清空待播队列
+                            activity_state["last_active"] = time.monotonic()
                             out_buf.clear()
                             while not outgoing.empty():
                                 try:
@@ -427,9 +597,11 @@ async def run_live(
                                 except asyncio.QueueEmpty:
                                     break
                             pcm_state["primed"] = False
+                            journal.log_event("barge_in")
                             print("[LIVE] 检测到对方插话，已清空播放缓冲", flush=True)
                         mt = sc.get("modelTurn")
                         if mt:
+                            activity_state["last_active"] = time.monotonic()
                             for part in mt.get("parts", []):
                                 inline = part.get("inlineData")
                                 if inline and inline.get("data"):
@@ -448,25 +620,77 @@ async def run_live(
                     tc = msg.get("toolCall")
                     if tc:
                         for fc in tc.get("functionCalls", []):
-                            if fc.get("name") == "end_call":
-                                print(f"[LIVE] AI 请求挂断: {fc.get('args')}", flush=True)
+                            fname = fc.get("name")
+                            fargs = fc.get("args") or {}
+                            if fname == "end_call":
+                                end_reason = str(fargs.get("reason") or "ai_end_call")
+                                print(f"[LIVE] AI 请求挂断 (5s 告别保护): {fargs}", flush=True)
+                                journal.log_event("end_call_requested", args=fargs)
                                 await ws.send(json.dumps({
                                     "toolResponse": {
                                         "functionResponses": [{
                                             "id": fc.get("id"),
                                             "name": "end_call",
-                                            "response": {"status": "hanging_up"},
+                                            "response": {"status": "hanging_up_after_farewell"},
                                         }]
                                     }
                                 }))
-                                hangup_deadline["ts"] = time.monotonic() + 2.5
+                                # 源自 HFPilot ending.py：固定 5 秒告别保护倒计时，确保告别语播完
+                                if hangup_deadline["ts"] is None:
+                                    hangup_deadline["ts"] = time.monotonic() + 5.0
+                            elif fname == "send_dtmf":
+                                digits = str(fargs.get("digits") or "").strip()
+                                dtmf_pcm = generate_dtmf_pcm(digits, sample_rate=sco_rate)
+                                enqueue_pcm_frames(dtmf_pcm)
+                                journal.log_event("dtmf_sent", digits=digits)
+                                print(f"[LIVE] 已发送带内 DTMF 按键: {digits}", flush=True)
+                                await ws.send(json.dumps({
+                                    "toolResponse": {
+                                        "functionResponses": [{
+                                            "id": fc.get("id"),
+                                            "name": "send_dtmf",
+                                            "response": {"status": "sent", "digits": digits},
+                                        }]
+                                    }
+                                }))
+
+            async def idle_watchdog():
+                nonlocal end_reason
+                if idle_timeout <= 0:
+                    return
+                while not stop_ev.is_set():
+                    await asyncio.sleep(2.0)
+                    if hangup_deadline["ts"] is not None:
+                        continue
+                    idle_sec = time.monotonic() - activity_state["last_active"]
+                    if idle_sec >= idle_timeout and not activity_state["idle_nudged"]:
+                        activity_state["idle_nudged"] = True
+                        activity_state["last_active"] = time.monotonic()
+                        journal.log_event("idle_nudge", idle_sec=round(idle_sec, 1))
+                        try:
+                            await ws.send(json.dumps({
+                                "clientContent": {
+                                    "turns": [{"role": "user", "parts": [{"text": "对方已沉默较长时间，请温和简短地询问对方是否还在听。"}]}],
+                                    "turnComplete": True,
+                                }
+                            }))
+                        except Exception:
+                            pass
+                    elif idle_sec >= idle_timeout and activity_state["idle_nudged"]:
+                        print(f"[LIVE] 连续静音超时 ({idle_timeout}s×2)，自动安全挂断", flush=True)
+                        end_reason = "idle_timeout"
+                        journal.log_event("idle_timeout_hangup")
+                        stop_ev.set()
+                        break
 
             async def hfp_play():
+                nonlocal end_reason
                 prefill = max(2, phone.output_prefill_frames)
                 start_ts = time.monotonic()
                 while not stop_ev.is_set():
                     if time.monotonic() - start_ts > max_duration:
                         print("[LIVE] 达到最大通话时长，自动挂断", flush=True)
+                        end_reason = "max_duration"
                         stop_ev.set()
                         break
                     if hangup_deadline["ts"] and time.monotonic() >= hangup_deadline["ts"] and outgoing.empty():
@@ -501,6 +725,7 @@ async def run_live(
                 asyncio.create_task(hfp_recv_and_send_gemini()),
                 asyncio.create_task(gemini_recv()),
                 asyncio.create_task(hfp_play()),
+                asyncio.create_task(idle_watchdog()),
             ]
             try:
                 await stop_ev.wait()
@@ -513,6 +738,8 @@ async def run_live(
                 except Exception:
                     pass
     finally:
+        summary_path = journal.finalize(end_reason=end_reason)
+        print(f"[JOURNAL] 通话转写与摘要已保存: {summary_path}", flush=True)
         if wav_in:
             wav_in.close()
         if wav_out:
@@ -735,7 +962,9 @@ if __name__ == "__main__":
     ap.add_argument("--tts-rate", default="+15%", help="Edge-TTS 语速")
     ap.add_argument("--prompt", default=DEFAULT_LIVE_PROMPT, help="Live 模式系统提示词")
     ap.add_argument("--live-voice", default="Aoede", help="预设音色 (Gemini: Aoede/Kore; Qwen: Cherry/Ethan)")
-    ap.add_argument("--silence-ms", type=int, default=400, help="VAD 静音判停毫秒数")
+    ap.add_argument("--model", default=MODEL, help="Gemini Live 模型名（默认 models/gemini-4-live）")
+    ap.add_argument("--silence-ms", type=int, default=550, help="VAD 静音判停毫秒数")
+    ap.add_argument("--idle-timeout", type=int, default=25, help="静音超时追问/自动挂断秒数（0 关闭）")
     ap.add_argument("--max-duration", type=int, default=300, help="Live 模式最大通话秒数")
     ap.add_argument("--record", action="store_true", help="自动保存双轨与混音通话录音")
     args = ap.parse_args()
@@ -761,6 +990,8 @@ if __name__ == "__main__":
                     silence_ms=args.silence_ms,
                     max_duration=args.max_duration,
                     record=args.record,
+                    model=args.model,
+                    idle_timeout=args.idle_timeout,
                 )
             )
     else:
