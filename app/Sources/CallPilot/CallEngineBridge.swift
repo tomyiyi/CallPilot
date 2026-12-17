@@ -54,16 +54,22 @@ enum CallEngineBridge {
 
     static func terminateProcessGroup(_ proc: Process, graceSec: TimeInterval = 0.6) {
         let pid = proc.processIdentifier
-        guard pid > 0 else { return }
-        _ = kill(-pid, SIGTERM)
-        _ = kill(pid, SIGTERM)
+        guard pid > 0, proc.isRunning else { return }
+        if getpgid(pid) == pid {
+            _ = kill(-pid, SIGTERM)
+        } else {
+            _ = kill(pid, SIGTERM)
+        }
         let deadline = Date().addingTimeInterval(max(0.05, graceSec))
         while proc.isRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.03)
         }
-        _ = kill(-pid, SIGKILL)
         if proc.isRunning {
-            _ = kill(pid, SIGKILL)
+            if getpgid(pid) == pid {
+                _ = kill(-pid, SIGKILL)
+            } else {
+                _ = kill(pid, SIGKILL)
+            }
         }
     }
 
@@ -93,9 +99,6 @@ enum CallEngineBridge {
             }
             Thread.sleep(forTimeInterval: 0.03)
         }
-        // 进程退出后顺带清扫同进程组可能残留的子孙进程
-        let pid = proc.processIdentifier
-        if pid > 0 { _ = kill(-pid, SIGKILL) }
 
         return capture.readAndCleanup()
     }
@@ -146,8 +149,6 @@ enum CallEngineBridge {
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        let pid = proc.processIdentifier
-        if pid > 0 { _ = kill(-pid, SIGKILL) }
 
         let exitCode: Int32 = proc.isRunning ? -1 : proc.terminationStatus
         let output = capture.readAndCleanup()
@@ -266,14 +267,7 @@ final class LiveCallController: @unchecked Sendable {
 
         proc.terminationHandler = { [weak self] finishedProc in
             readHandle.readabilityHandler = nil
-            let pid = finishedProc.processIdentifier
-            if pid > 0 {
-                _ = kill(-pid, SIGTERM)
-            }
             let tailData = Self.drainBounded(fd: readHandle.fileDescriptor)
-            if pid > 0 {
-                _ = kill(-pid, SIGKILL)
-            }
             bufferLock.lock()
             var finalLines = lineBuffer.append(tailData)
             finalLines.append(contentsOf: lineBuffer.finish())
