@@ -33,6 +33,7 @@ final class AppState: @unchecked Sendable {
         QuickContact(name: "顺丰快递驿站", phone: "+8613922221111", tag: "快递沟通", defaultScenarioIndex: 2),
     ]
     private let liveController = LiveCallController()
+    private var activeCallRunID: UUID?
 
     // Batch State
     var batchContacts: [BatchContact] = []
@@ -305,31 +306,41 @@ final class AppState: @unchecked Sendable {
             env["DASHSCOPE_API_KEY"] = config.customApiKey
         }
 
+        let runID = UUID()
+        activeCallRunID = runID
+
         do {
             try liveController.start(
+                runID: runID,
                 pythonArgs: args,
                 env: env,
-                onLines: { [weak self] lines in
+                onLines: { [weak self] callbackRunID, lines in
                     DispatchQueue.main.async {
-                        self?.callLogs.append(contentsOf: lines)
+                        guard let self, self.activeCallRunID == callbackRunID else { return }
+                        self.callLogs.append(contentsOf: lines)
                     }
                 },
-                onExit: { [weak self] exitCode, isCurrentRun in
+                onExit: { [weak self] callbackRunID, exitCode, isCurrentRun in
                     DispatchQueue.main.async {
-                        guard isCurrentRun else { return }
-                        self?.isCalling = false
-                        self?.callLogs.append("[CallPilot] 通话进程结束 (exit \(exitCode))")
-                        self?.refreshRecordings()
+                        guard let self, isCurrentRun, self.activeCallRunID == callbackRunID else { return }
+                        self.activeCallRunID = nil
+                        self.isCalling = false
+                        self.callLogs.append("[CallPilot] 通话进程结束 (exit \(exitCode))")
+                        self.refreshRecordings()
                     }
                 }
             )
         } catch {
+            if activeCallRunID == runID {
+                activeCallRunID = nil
+            }
             isCalling = false
             callLogs.append("[ERROR] 启动失败: \(error.localizedDescription)")
         }
     }
 
     func stopCall() {
+        activeCallRunID = nil
         liveController.stopActive()
         isCalling = false
         callLogs.append("[CallPilot] 已手动终止通话")

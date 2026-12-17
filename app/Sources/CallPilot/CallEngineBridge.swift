@@ -42,14 +42,26 @@ enum CallEngineBridge {
         }
     }
 
-    static func terminateProcessTree(_ proc: Process, graceSec: TimeInterval = 0.6) {
+    /// 通过独立 session/进程组启动目标程序（子进程 PID 即 PGID），确保可整组清理子孙进程。
+    static func configureOwnProcessGroup(_ proc: Process, executable: String, arguments: [String]) {
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = [
+            "-c",
+            "import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])",
+            executable
+        ] + arguments
+    }
+
+    static func terminateProcessGroup(_ proc: Process, graceSec: TimeInterval = 0.6) {
         let pid = proc.processIdentifier
-        guard pid > 0, proc.isRunning else { return }
+        guard pid > 0 else { return }
+        _ = kill(-pid, SIGTERM)
         _ = kill(pid, SIGTERM)
         let deadline = Date().addingTimeInterval(max(0.05, graceSec))
         while proc.isRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.03)
         }
+        _ = kill(-pid, SIGKILL)
         if proc.isRunning {
             _ = kill(pid, SIGKILL)
         }
@@ -61,8 +73,7 @@ enum CallEngineBridge {
         }
 
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        proc.arguments = ["-c", cmd]
+        configureOwnProcessGroup(proc, executable: "/bin/zsh", arguments: ["-c", cmd])
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = capture.handle
         proc.standardError = capture.handle
@@ -77,11 +88,14 @@ enum CallEngineBridge {
         let deadline = Date().addingTimeInterval(max(1.0, timeoutSec))
         while proc.isRunning {
             if Date() >= deadline {
-                terminateProcessTree(proc)
+                terminateProcessGroup(proc)
                 break
             }
             Thread.sleep(forTimeInterval: 0.03)
         }
+        // 进程退出后顺带清扫同进程组可能残留的子孙进程
+        let pid = proc.processIdentifier
+        if pid > 0 { _ = kill(-pid, SIGKILL) }
 
         return capture.readAndCleanup()
     }
@@ -97,8 +111,7 @@ enum CallEngineBridge {
         }
 
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3"] + pythonArgs
+        configureOwnProcessGroup(proc, executable: "/usr/bin/env", arguments: ["python3"] + pythonArgs)
         proc.environment = env
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = capture.handle
@@ -123,16 +136,18 @@ enum CallEngineBridge {
         while proc.isRunning {
             if shouldCancel() {
                 cancelled = true
-                terminateProcessTree(proc)
+                terminateProcessGroup(proc)
                 break
             }
             if Date() >= deadline {
                 timedOut = true
-                terminateProcessTree(proc)
+                terminateProcessGroup(proc)
                 break
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
+        let pid = proc.processIdentifier
+        if pid > 0 { _ = kill(-pid, SIGKILL) }
 
         let exitCode: Int32 = proc.isRunning ? -1 : proc.terminationStatus
         let output = capture.readAndCleanup()
@@ -178,23 +193,51 @@ final class LiveCallController: @unchecked Sendable {
         }
     }
 
+    /// 限时非阻塞尾读，避免继承 Pipe 写端的子进程卡死 terminationHandler。
+    private static func drainBounded(fd: Int32, maxDurationSec: TimeInterval = 0.25, maxBytes: Int = 262_144) -> Data {
+        var result = Data()
+        let deadline = Date().addingTimeInterval(maxDurationSec)
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while result.count < maxBytes {
+            let remainingMs = Int32(max(0, deadline.timeIntervalSinceNow * 1000))
+            if remainingMs <= 0 { break }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pfd, 1, min(remainingMs, 50))
+            if ready <= 0 {
+                if ready == 0 { break }
+                if errno == EINTR { continue }
+                break
+            }
+            if (pfd.revents & Int16(POLLIN)) != 0 {
+                let n = read(fd, &buf, buf.count)
+                if n > 0 {
+                    result.append(contentsOf: buf[0..<n])
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        return result
+    }
+
     private let lock = NSLock()
     private var currentRunID: UUID?
     private var activeProcess: Process?
 
     @discardableResult
     func start(
+        runID: UUID = UUID(),
         pythonArgs: [String],
         env: [String: String],
-        onLines: @escaping @Sendable ([String]) -> Void,
-        onExit: @escaping @Sendable (Int32, Bool) -> Void
+        onLines: @escaping @Sendable (UUID, [String]) -> Void,
+        onExit: @escaping @Sendable (UUID, Int32, Bool) -> Void
     ) throws -> UUID {
         stopActive()
 
-        let runID = UUID()
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3"] + pythonArgs
+        CallEngineBridge.configureOwnProcessGroup(proc, executable: "/usr/bin/env", arguments: ["python3"] + pythonArgs)
         proc.environment = env
         proc.standardInput = FileHandle.nullDevice
 
@@ -217,13 +260,20 @@ final class LiveCallController: @unchecked Sendable {
             let lines = lineBuffer.append(data)
             bufferLock.unlock()
             if !lines.isEmpty {
-                onLines(lines)
+                onLines(runID, lines)
             }
         }
 
         proc.terminationHandler = { [weak self] finishedProc in
             readHandle.readabilityHandler = nil
-            let tailData = readHandle.readDataToEndOfFile()
+            let pid = finishedProc.processIdentifier
+            if pid > 0 {
+                _ = kill(-pid, SIGTERM)
+            }
+            let tailData = Self.drainBounded(fd: readHandle.fileDescriptor)
+            if pid > 0 {
+                _ = kill(-pid, SIGKILL)
+            }
             bufferLock.lock()
             var finalLines = lineBuffer.append(tailData)
             finalLines.append(contentsOf: lineBuffer.finish())
@@ -232,9 +282,9 @@ final class LiveCallController: @unchecked Sendable {
 
             let isCurrent = self?.clearIfCurrent(runID) ?? false
             if isCurrent && !finalLines.isEmpty {
-                onLines(finalLines)
+                onLines(runID, finalLines)
             }
-            onExit(finishedProc.terminationStatus, isCurrent)
+            onExit(runID, finishedProc.terminationStatus, isCurrent)
         }
 
         lock.lock()
@@ -264,7 +314,7 @@ final class LiveCallController: @unchecked Sendable {
         lock.unlock()
 
         if let proc {
-            CallEngineBridge.terminateProcessTree(proc)
+            CallEngineBridge.terminateProcessGroup(proc)
         }
     }
 
