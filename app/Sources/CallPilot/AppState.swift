@@ -3,7 +3,7 @@ import AppKit
 import Observation
 
 @Observable
-final class AppState {
+final class AppState: @unchecked Sendable {
     var selectedTab: NavTab = .setup
     var config = AppConfig()
 
@@ -32,13 +32,26 @@ final class AppState {
         QuickContact(name: "餐厅 / 医院预约", phone: "+862088886666", tag: "预约", defaultScenarioIndex: 1),
         QuickContact(name: "顺丰快递驿站", phone: "+8613922221111", tag: "快递沟通", defaultScenarioIndex: 2),
     ]
-    private var activeProcess: Process?
+    private let liveController = LiveCallController()
 
     // Batch State
     var batchContacts: [BatchContact] = []
     var isBatchRunning: Bool = false
     var batchProgressText: String = ""
+    private let batchCancelLock = NSLock()
     private var batchStopRequested: Bool = false
+
+    private func isBatchCancelled() -> Bool {
+        batchCancelLock.lock()
+        defer { batchCancelLock.unlock() }
+        return batchStopRequested
+    }
+
+    private func setBatchCancelled(_ value: Bool) {
+        batchCancelLock.lock()
+        batchStopRequested = value
+        batchCancelLock.unlock()
+    }
 
     // Recordings
     var recordings: [CallRecordItem] = []
@@ -283,9 +296,6 @@ final class AppState {
             args.append(contentsOf: ["--tts-rate", config.ttsRate])
         }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3"] + args
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
         if !config.geminiApiKey.isEmpty {
@@ -294,34 +304,25 @@ final class AppState {
         if config.provider == .qwenOmni && !config.customApiKey.isEmpty {
             env["DASHSCOPE_API_KEY"] = config.customApiKey
         }
-        proc.environment = env
-
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let str = String(data: data, encoding: .utf8) else { return }
-            let lines = str.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-            DispatchQueue.main.async {
-                self?.callLogs.append(contentsOf: lines)
-            }
-        }
-
-        proc.terminationHandler = { [weak self] p in
-            pipe.fileHandleForReading.readabilityHandler = nil
-            DispatchQueue.main.async {
-                self?.isCalling = false
-                self?.activeProcess = nil
-                self?.callLogs.append("[CallPilot] 通话进程结束 (exit \(p.terminationStatus))")
-                self?.refreshRecordings()
-            }
-        }
 
         do {
-            try proc.run()
-            self.activeProcess = proc
+            try liveController.start(
+                pythonArgs: args,
+                env: env,
+                onLines: { [weak self] lines in
+                    DispatchQueue.main.async {
+                        self?.callLogs.append(contentsOf: lines)
+                    }
+                },
+                onExit: { [weak self] exitCode, isCurrentRun in
+                    DispatchQueue.main.async {
+                        guard isCurrentRun else { return }
+                        self?.isCalling = false
+                        self?.callLogs.append("[CallPilot] 通话进程结束 (exit \(exitCode))")
+                        self?.refreshRecordings()
+                    }
+                }
+            )
         } catch {
             isCalling = false
             callLogs.append("[ERROR] 启动失败: \(error.localizedDescription)")
@@ -329,8 +330,7 @@ final class AppState {
     }
 
     func stopCall() {
-        activeProcess?.terminate()
-        activeProcess = nil
+        liveController.stopActive()
         isCalling = false
         callLogs.append("[CallPilot] 已手动终止通话")
     }
@@ -339,62 +339,60 @@ final class AppState {
         guard !isBatchRunning, !isCalling else { return }
         saveConfig()
         isBatchRunning = true
-        batchStopRequested = false
+        setBatchCancelled(false)
         let indices = batchContacts.indices.filter { batchContacts[$0].selected }
         guard !indices.isEmpty else {
             isBatchRunning = false
             return
         }
 
+        let snapshotContacts = indices.map { ($0, batchContacts[$0]) }
+        let scriptPath = callerScript
+        let cfg = config
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
-            for (step, idx) in indices.enumerated() {
-                if self.batchStopRequested { break }
-                let contact = self.batchContacts[idx]
+            for (step, pair) in snapshotContacts.enumerated() {
+                let (idx, contact) = pair
+                if self.isBatchCancelled() { break }
                 DispatchQueue.main.async {
                     self.batchContacts[idx].status = "拨打中..."
-                    self.batchProgressText = "正在拨打 \(step + 1)/\(indices.count)：\(contact.name) (\(contact.phone))"
+                    self.batchProgressText = "正在拨打 \(step + 1)/\(snapshotContacts.count)：\(contact.name) (\(contact.phone))"
                 }
 
-                var args = ["python3", self.callerScript, contact.phone]
+                var pyArgs = [scriptPath, contact.phone]
                 if useLive {
-                    args.append("--live")
-                    if self.config.provider == .qwenOmni { args.append(contentsOf: ["--provider", "qwen_omni"]) }
-                    args.append(contentsOf: ["--prompt", self.config.livePrompt])
-                    if self.config.recordCalls { args.append("--record") }
+                    pyArgs.append("--live")
+                    if cfg.provider == .qwenOmni { pyArgs.append(contentsOf: ["--provider", "qwen_omni"]) }
+                    pyArgs.append(contentsOf: ["--prompt", cfg.livePrompt])
+                    if cfg.recordCalls { pyArgs.append("--record") }
                 } else {
-                    args.append("--broadcast")
-                    args.append(contentsOf: ["--text", self.config.broadcastText])
-                    args.append(contentsOf: ["--tts-voice", self.config.ttsVoice])
-                    args.append(contentsOf: ["--tts-rate", self.config.ttsRate])
+                    pyArgs.append("--broadcast")
+                    pyArgs.append(contentsOf: ["--text", cfg.broadcastText])
+                    pyArgs.append(contentsOf: ["--tts-voice", cfg.ttsVoice])
+                    pyArgs.append(contentsOf: ["--tts-rate", cfg.ttsRate])
                 }
 
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                proc.arguments = args
                 var env = ProcessInfo.processInfo.environment
                 env["PYTHONUNBUFFERED"] = "1"
-                if !self.config.geminiApiKey.isEmpty { env["GEMINI_API_KEY"] = self.config.geminiApiKey }
-                if !self.config.customApiKey.isEmpty { env["DASHSCOPE_API_KEY"] = self.config.customApiKey }
-                proc.environment = env
+                if !cfg.geminiApiKey.isEmpty { env["GEMINI_API_KEY"] = cfg.geminiApiKey }
+                if !cfg.customApiKey.isEmpty { env["DASHSCOPE_API_KEY"] = cfg.customApiKey }
 
-                let pipe = Pipe()
-                proc.standardOutput = pipe
-                proc.standardError = pipe
-                self.activeProcess = proc
-                try? proc.run()
-                proc.waitUntilExit()
-                self.activeProcess = nil
+                let result = CallEngineBridge.runBlockingCall(
+                    pythonArgs: pyArgs,
+                    env: env,
+                    timeoutSec: useLive ? 300 : 120,
+                    shouldCancel: { [weak self] in self?.isBatchCancelled() ?? true }
+                )
 
-                let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 let finalStatus: String
-                if self.batchStopRequested {
+                if result.cancelled || self.isBatchCancelled() {
                     finalStatus = "已手动中止"
-                } else if out.contains("播报完毕") || out.contains("已接通") {
-                    finalStatus = "已接通完成"
-                } else if out.contains("Timeout") || out.contains("超时") {
+                } else if result.timedOut || result.output.contains("Timeout") || result.output.contains("超时") {
                     finalStatus = "无人接听"
-                } else if proc.terminationStatus == 0 {
+                } else if result.output.contains("播报完毕") || result.output.contains("已接通") {
+                    finalStatus = "已接通完成"
+                } else if result.exitCode == 0 {
                     finalStatus = "已完成"
                 } else {
                     finalStatus = "拨打失败"
@@ -403,22 +401,22 @@ final class AppState {
                 DispatchQueue.main.async {
                     self.batchContacts[idx].status = finalStatus
                 }
-                if step + 1 < indices.count && !self.batchStopRequested {
+                if step + 1 < snapshotContacts.count && !self.isBatchCancelled() {
                     Thread.sleep(forTimeInterval: TimeInterval(max(2, intervalSec)))
                 }
             }
+            let wasCancelled = self.isBatchCancelled()
             DispatchQueue.main.async {
                 self.isBatchRunning = false
-                self.batchProgressText = self.batchStopRequested ? "队列已停止" : "全部 \(indices.count) 位联系人外呼结束"
+                self.batchProgressText = wasCancelled ? "队列已停止" : "全部 \(snapshotContacts.count) 位联系人外呼结束"
                 self.refreshRecordings()
             }
         }
     }
 
     func stopBatchQueue() {
-        batchStopRequested = true
-        activeProcess?.terminate()
-        activeProcess = nil
+        setBatchCancelled(true)
+        liveController.stopActive()
     }
 
     func exportBatchResultsExcel() {
@@ -533,16 +531,7 @@ final class AppState {
     }
 
     static func runShell(_ cmd: String) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-c", cmd]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = pipe
-        try? p.run()
-        p.waitUntilExit()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8) ?? ""
+        CallEngineBridge.runShell(cmd)
     }
 
     static func shellQuote(_ s: String) -> String {

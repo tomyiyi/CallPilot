@@ -36,13 +36,26 @@ import sys
 import time
 import wave
 
-from av import AudioFrame, AudioResampler
-import numpy as np
-import websockets
+try:
+    from av import AudioFrame, AudioResampler
+except ImportError:
+    AudioFrame = None  # type: ignore[assignment]
+    AudioResampler = None  # type: ignore[assignment]
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
+try:
+    import websockets
+except ImportError:
+    websockets = None  # type: ignore[assignment]
 
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR / "hfp_core"))
-from voice_agent.skywalk import SkywalkPhone
+try:
+    from voice_agent.skywalk import SkywalkPhone
+except ImportError:
+    SkywalkPhone = None  # type: ignore[assignment]
 
 SKYWALK_BIN = "/Applications/HFPilot.app/Contents/Helpers/skywalk-hfp"
 BOND_DIR = str(Path.home() / "Library" / "Application Support" / "HFPilot" / ".work" / "macos-hfp")
