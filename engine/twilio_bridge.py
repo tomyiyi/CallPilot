@@ -594,6 +594,49 @@ def create_app(
     app.router.add_get("/demo", demo_page)
     app.router.add_get("/assets/logo.png", asset_logo)
     app.router.add_get("/assets/orb.png", asset_orb)
+    bookings_file = os.path.expanduser("~/.local/share/callpilot/bookings.json")
+
+    def _load_bookings() -> List[Dict]:
+        try:
+            with open(bookings_file, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _save_booking(entry: Dict) -> Dict:
+        os.makedirs(os.path.dirname(bookings_file), exist_ok=True)
+        items = _load_bookings()
+        import time as _t
+        rec = {
+            "id": f"CP-{int(_t.time()) % 100000:05d}",
+            "created_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime()),
+            "summary": str(entry.get("summary", ""))[:240],
+            "source": str(entry.get("source", "voice-agent"))[:40],
+            "status": "confirmed",
+        }
+        items.insert(0, rec)
+        items = items[:50]
+        with open(bookings_file, "w", encoding="utf-8") as fh:
+            json.dump(items, fh, ensure_ascii=False, indent=2)
+        return rec
+
+    async def api_bookings_get(_request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "bookings": _load_bookings()})
+
+    async def api_bookings_post(request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
+        summary = str(body.get("summary", "")).strip()
+        if not summary:
+            return web.json_response({"ok": False, "error": "Missing summary"}, status=400)
+        rec = _save_booking({"summary": summary, "source": body.get("source", "web-console")})
+        return web.json_response({"ok": True, "booking": rec})
+
+    app.router.add_get("/api/bookings", api_bookings_get)
+    app.router.add_post("/api/bookings", api_bookings_post)
     app.router.add_get("/api/tts", api_tts)
     app.router.add_post("/api/stt", api_stt)
     app.router.add_get("/ws/live", ws_live)
