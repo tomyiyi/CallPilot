@@ -279,7 +279,324 @@ def create_app(
         except urllib.error.HTTPError as e:
             return web.json_response({"ok": False, "error": f"Twilio HTTP {e.code}"}, status=502)
 
+    async def demo_page(_request: web.Request) -> web.Response:
+        demo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo.html")
+        with open(demo_path, "r", encoding="utf-8") as fh:
+            return web.Response(text=fh.read(), content_type="text/html")
+
+    async def asset_logo(_request: web.Request) -> web.Response:
+        engine_dir = os.path.dirname(os.path.abspath(__file__))
+        logo_128 = os.path.join(engine_dir, "logo_128.png")
+        logo_path = logo_128 if os.path.isfile(logo_128) else os.path.join(
+            os.path.dirname(engine_dir),
+            "app",
+            "Resources",
+            "logo.png",
+        )
+        if not os.path.isfile(logo_path):
+            return web.Response(status=404, text="logo not found")
+        with open(logo_path, "rb") as fh:
+            return web.Response(
+                body=fh.read(),
+                content_type="image/png",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+
+    async def asset_orb(_request: web.Request) -> web.Response:
+        orb_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "orb_512.png")
+        if not os.path.isfile(orb_path):
+            return web.Response(status=404, text="orb not found")
+        with open(orb_path, "rb") as fh:
+            return web.Response(
+                body=fh.read(),
+                content_type="image/png",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+
+    tts_cache: Dict[str, bytes] = {}
+
+    async def _synthesize_tts(text: str, lang: str) -> bytes:
+        voice_name = (
+            "zh-CN-XiaoxiaoNeural"
+            if lang.startswith("zh")
+            else "en-US-AvaMultilingualNeural"
+        )
+        cache_key = f"{voice_name}:{text}"
+        if cache_key in tts_cache:
+            return tts_cache[cache_key]
+        import edge_tts
+        comm = edge_tts.Communicate(text, voice=voice_name)
+        chunks: List[bytes] = []
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio":
+                chunks.append(chunk["data"])
+        audio = b"".join(chunks)
+        if audio:
+            if len(tts_cache) > 128:
+                tts_cache.pop(next(iter(tts_cache)))
+            tts_cache[cache_key] = audio
+        return audio
+
+    async def api_tts(request: web.Request) -> web.Response:
+        text = request.query.get("text", "").strip()[:500]
+        if not text:
+            return web.Response(status=400, text="missing text")
+        lang = request.query.get("lang", "en").lower()
+        try:
+            audio = await _synthesize_tts(text, lang)
+            if not audio:
+                return web.Response(status=204)
+            return web.Response(
+                body=audio,
+                content_type="audio/mpeg",
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+        except Exception as e:
+            log.warning("edge-tts failed: %s", e)
+            return web.Response(status=502, text=str(e))
+
+    async def api_stt(request: web.Request) -> web.Response:
+        api_key = os.environ.get("LLM_API_KEY", "").strip()
+        if not api_key:
+            return web.json_response({"ok": False, "error": "Missing LLM_API_KEY"}, status=400)
+        audio_bytes = await request.read()
+        if not audio_bytes:
+            return web.json_response({"ok": False, "error": "Empty audio"}, status=400)
+        mime = request.headers.get("Content-Type", "audio/webm").split(";")[0].strip() or "audio/webm"
+        model = os.environ.get("LLM_MODEL", "gemini-3.5-flash-lite").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload = json.dumps({
+            "contents": [{
+                "parts": [
+                    {"text": "Transcribe the spoken audio verbatim in its original language. Output only the transcript, nothing else."},
+                    {"inline_data": {"mime_type": mime, "data": base64.b64encode(audio_bytes).decode("ascii")}},
+                ]
+            }]
+        }).encode("utf-8")
+
+        def _do_stt() -> str:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            return "".join(p.get("text", "") for p in parts).strip()
+
+        try:
+            transcript = await asyncio.to_thread(_do_stt)
+            return web.json_response({"ok": True, "text": transcript})
+        except urllib.error.HTTPError as e:
+            err = e.read().decode("utf-8", errors="replace")[:200]
+            log.warning("STT HTTP %s: %s", e.code, err)
+            return web.json_response({"ok": False, "error": f"STT HTTP {e.code}"}, status=502)
+        except Exception as e:
+            log.warning("STT error: %s", e)
+            return web.json_response({"ok": False, "error": str(e)}, status=502)
+
+    async def ws_live(request: web.Request) -> web.WebSocketResponse:
+        """Bidirectional native-audio proxy to Gemini 4 Live (API key stays server-side)."""
+        api_key = os.environ.get("LLM_API_KEY", "").strip()
+        if not api_key:
+            return web.json_response({"ok": False, "error": "Missing LLM_API_KEY"}, status=400)
+        live_model = os.environ.get("GEMINI_LIVE_MODEL", "models/gemini-4-live").strip()
+        voice_name = request.query.get("voice", "Aoede").strip() or "Aoede"
+        lang_hint = request.query.get("lang", "auto").strip()
+        lang_rule = (
+            "Respond naturally in Mandarin Chinese."
+            if lang_hint == "zh"
+            else (
+                "Respond naturally in English."
+                if lang_hint == "en"
+                else "Mirror the caller's language naturally (English or Mandarin Chinese)."
+            )
+        )
+
+        client_ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=4 * 1024 * 1024)
+        await client_ws.prepare(request)
+
+        gemini_url = (
+            "wss://generativelanguage.googleapis.com/ws/"
+            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            f"?key={urllib.parse.quote(api_key, safe='')}"
+        )
+
+        import aiohttp
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.ws_connect(gemini_url, timeout=15, max_msg_size=8 * 1024 * 1024) as gem_ws:
+                    await gem_ws.send_json({
+                        "setup": {
+                            "model": live_model,
+                            "generationConfig": {
+                                "responseModalities": ["AUDIO"],
+                                "speechConfig": {
+                                    "voiceConfig": {
+                                        "prebuiltVoiceConfig": {"voiceName": voice_name}
+                                    }
+                                },
+                            },
+                            "systemInstruction": {
+                                "parts": [{
+                                    "text": (
+                                        "You are CallPilot, a crisp, warm, natural real-time phone AI assistant. "
+                                        f"{lang_rule} Keep answers to 1-2 short spoken sentences suitable for a live phone call. "
+                                        "If the caller presses 0 or asks for a human operator, confirm the transfer briefly. "
+                                        "If the caller explicitly says goodbye, hang up, 挂断, 再见, or wants to end the call, "
+                                        "say a brief warm farewell and append [END_CALL] to signal the system to disconnect."
+                                    )
+                                }]
+                            },
+                            "realtimeInputConfig": {
+                                "automaticActivityDetection": {
+                                    "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                                    "silenceDurationMs": 350,
+                                }
+                            },
+                            "inputAudioTranscription": {},
+                            "outputAudioTranscription": {},
+                        }
+                    })
+
+                    async def gem_to_client() -> None:
+                        in_buf = ""
+                        out_buf = ""
+                        hangup_sent = False
+                        hangup_words = ("挂断", "挂电话", "结束通话", "再见", "拜拜", "hang up", "goodbye", "end call")
+
+                        async for gmsg in gem_ws:
+                            if gmsg.type not in (WSMsgType.TEXT, WSMsgType.BINARY):
+                                continue
+                            raw = gmsg.data.decode("utf-8") if isinstance(gmsg.data, (bytes, bytearray)) else gmsg.data
+                            try:
+                                d = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
+                            if "setupComplete" in d:
+                                await client_ws.send_json({
+                                    "type": "ready",
+                                    "model": live_model,
+                                    "voice": voice_name,
+                                })
+                                continue
+                            sc = d.get("serverContent")
+                            if not sc:
+                                continue
+                            if sc.get("interrupted"):
+                                await client_ws.send_json({"type": "interrupted"})
+                            in_tr = sc.get("inputTranscription", {}).get("text")
+                            if in_tr:
+                                in_buf += in_tr
+                                await client_ws.send_json({"type": "input_transcript", "text": in_tr})
+                            out_tr = sc.get("outputTranscription", {}).get("text")
+                            if out_tr:
+                                out_buf += out_tr
+                                clean_out = out_tr.replace(END_CALL_MARKER, "")
+                                if clean_out:
+                                    await client_ws.send_json({"type": "output_transcript", "text": clean_out})
+                                if END_CALL_MARKER in out_buf and not hangup_sent:
+                                    hangup_sent = True
+                                    await client_ws.send_json({"type": "end_call", "reason": "model_end_call"})
+                            for part in sc.get("modelTurn", {}).get("parts", []):
+                                inline = part.get("inlineData", {})
+                                mime = inline.get("mimeType", "")
+                                if mime.startswith("audio/") and inline.get("data"):
+                                    await client_ws.send_json({
+                                        "type": "audio",
+                                        "data": inline["data"],
+                                        "rate": 24000,
+                                    })
+                            if sc.get("turnComplete"):
+                                low_in = in_buf.lower()
+                                if (not hangup_sent) and any(w in low_in for w in hangup_words):
+                                    hangup_sent = True
+                                    await client_ws.send_json({"type": "end_call", "reason": "caller_hangup"})
+                                await client_ws.send_json({"type": "turn_complete"})
+                                in_buf = ""
+                                out_buf = ""
+                                if hangup_sent:
+                                    await asyncio.sleep(0.2)
+                                    break
+
+                    async def client_to_gem() -> None:
+                        async for cmsg in client_ws:
+                            if cmsg.type != WSMsgType.TEXT:
+                                continue
+                            try:
+                                ev = json.loads(cmsg.data)
+                            except json.JSONDecodeError:
+                                continue
+                            etype = ev.get("type", "")
+                            if etype == "audio" and ev.get("data"):
+                                await gem_ws.send_json({
+                                    "realtimeInput": {
+                                        "audio": {
+                                            "mimeType": f"audio/pcm;rate={int(ev.get('rate', 16000))}",
+                                            "data": ev["data"],
+                                        }
+                                    }
+                                })
+                            elif etype == "text" and ev.get("text"):
+                                await gem_ws.send_json({
+                                    "clientContent": {
+                                        "turns": [{"role": "user", "parts": [{"text": str(ev["text"])}]}],
+                                        "turnComplete": True,
+                                    }
+                                })
+                            elif etype == "dtmf":
+                                digit = str(ev.get("digit", "")).strip()
+                                prompt = (
+                                    "The caller just pressed keypad digit 0 requesting a human operator transfer. Acknowledge briefly."
+                                    if digit == "0"
+                                    else f"The caller just pressed keypad digit {digit}. Acknowledge briefly."
+                                )
+                                await gem_ws.send_json({
+                                    "clientContent": {
+                                        "turns": [{"role": "user", "parts": [{"text": prompt}]}],
+                                        "turnComplete": True,
+                                    }
+                                })
+                            elif etype == "interrupt":
+                                await gem_ws.send_json({
+                                    "clientContent": {"turnComplete": False}
+                                })
+                            elif etype == "close":
+                                break
+
+                    tasks = [
+                        asyncio.create_task(gem_to_client()),
+                        asyncio.create_task(client_to_gem()),
+                    ]
+                    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    for t in pending:
+                        t.cancel()
+                    for t in done:
+                        if t.exception():
+                            log.warning("ws_live task error: %s", t.exception())
+        except Exception as e:
+            log.warning("ws_live connection error: %s", e)
+            if not client_ws.closed:
+                await client_ws.send_json({"type": "error", "error": str(e)})
+        finally:
+            if not client_ws.closed:
+                await client_ws.close()
+        return client_ws
+
+    # Redirect root "/" to "/demo" for visitors/judges opening the public domain directly
+    async def root_redirect(_request: web.Request) -> web.Response:
+        raise web.HTTPFound("/demo")
+
+    app.router.add_get("/", root_redirect)
     app.router.add_get("/health", health)
+    app.router.add_get("/demo", demo_page)
+    app.router.add_get("/assets/logo.png", asset_logo)
+    app.router.add_get("/assets/orb.png", asset_orb)
+    app.router.add_get("/api/tts", api_tts)
+    app.router.add_post("/api/stt", api_stt)
+    app.router.add_get("/ws/live", ws_live)
     app.router.add_get("/twiml", twiml)
     app.router.add_post("/twiml", twiml)
     app.router.add_get("/ws/relay", ws_relay)

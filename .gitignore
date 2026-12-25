@@ -2,6 +2,7 @@
 .build/
 *.app/
 *.env
+.env.local
 *.wav
 *.mp3
 *.xlsx

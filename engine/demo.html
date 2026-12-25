@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CallPilot — Virtual Phone AI Demo</title>
+  <link rel="icon" href="/assets/logo.png" />
+  <style>
+    :root, [data-theme="paper"] {
+      --bg: #f6f3ec;
+      --bg-grad: radial-gradient(circle at 20% 15%, #fff9ee 0%, #f3efe6 55%, #e8e1d3 100%);
+      --ink: #1b1917;
+      --muted: #6c665d;
+      --line: rgba(27, 25, 23, 0.12);
+      --accent: #c3451c;
+      --accent-soft: rgba(195, 69, 28, 0.12);
+      --card: rgba(255, 253, 247, 0.78);
+      --ok: #1f7a46;
+      --danger: #d92d20;
+      --bezel: linear-gradient(145deg, #4b4844 0%, #1d1c1a 38%, #34322e 70%, #161513 100%);
+    }
+    [data-theme="dark"] {
+      --bg: #0c0e13;
+      --bg-grad: radial-gradient(circle at 50% 0%, #1c1917 0%, #0c0e13 55%, #07080b 100%);
+      --ink: #f4f1ea;
+      --muted: #9b958a;
+      --line: rgba(244, 241, 234, 0.12);
+      --accent: #ff6b42;
+      --accent-soft: rgba(255, 107, 66, 0.16);
+      --card: rgba(22, 24, 31, 0.78);
+      --ok: #34d399;
+      --danger: #ef4444;
+      --bezel: linear-gradient(145deg, #6b6862 0%, #1e1e22 40%, #3a3a40 72%, #111216 100%);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg-grad);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Minimal Bar */
+    .topbar {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 18px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); }
+    .brand-name { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand-tag {
+      font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+      padding: 2px 8px; border-radius: 999px; background: var(--card);
+    }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .seg {
+      display: inline-flex; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--card); padding: 2px;
+    }
+    .seg button {
+      border: 0; background: transparent; color: var(--muted);
+      font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px; cursor: pointer;
+    }
+    .seg button.active { background: var(--ink); color: var(--bg); }
+    .icon-pill {
+      border: 1px solid var(--line); background: var(--card); color: var(--ink);
+      border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+
+    /* Hero Stage: Editorial Left | Titanium iPhone Center | Live Stream Right */
+    .stage {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 22px 24px 36px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 368px minmax(0, 0.92fr);
+      gap: 32px;
+      align-items: center;
+    }
+    @media (max-width: 1080px) {
+      .stage { grid-template-columns: 1fr; justify-items: center; gap: 28px; }
+      .left-col, .right-col { width: 100%; max-width: 480px; }
+    }
+
+    /* Left Editorial Column */
+    .kicker {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--accent); margin-bottom: 10px;
+    }
+    .headline {
+      margin: 0; font-size: 40px; line-height: 1.06; letter-spacing: -0.035em; font-weight: 700;
+    }
+    .lead {
+      margin: 14px 0 22px; font-size: 15px; line-height: 1.55; color: var(--muted); max-width: 380px;
+    }
+    .metrics-row {
+      display: flex; gap: 20px; padding: 14px 0; border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line); margin-bottom: 20px;
+    }
+    .metric-num { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+    .metric-num.accent { color: var(--accent); }
+    .metric-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .preset-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.1em; color: var(--muted); margin-bottom: 10px;
+    }
+    .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .preset-btn {
+      text-align: left; border: 1px solid var(--line); background: var(--card);
+      border-radius: 14px; padding: 11px 12px; cursor: pointer;
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    .preset-btn:hover { transform: translateY(-1px); border-color: var(--accent); }
+    .preset-btn.active { border-color: var(--accent); background: var(--accent-soft); }
+    .preset-btn strong { display: block; font-size: 13px; color: var(--ink); }
+    .preset-btn span { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    /* Center Titanium iPhone Frame */
+    .phone-wrap { display: flex; justify-content: center; }
+    .iphone {
+      width: 348px;
+      height: 716px;
+      border-radius: 54px;
+      padding: 11px;
+      background: var(--bezel);
+      box-shadow: 0 38px 80px -24px rgba(15, 12, 10, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.16) inset;
+      position: relative;
+    }
+    .screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 44px;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 28%, #2c201a 0%, #141418 52%, #0c0d11 100%);
+      color: #f7f4ee;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Status bar + Dynamic Island */
+    .ios-top {
+      height: 50px; padding: 14px 26px 0;
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; font-weight: 600; flex-shrink: 0; position: relative; z-index: 5;
+    }
+    .island {
+      position: absolute; top: 11px; left: 50%; transform: translateX(-50%);
+      min-width: 112px; height: 32px; border-radius: 999px;
+      background: #000; display: flex; align-items: center; justify-content: center;
+      gap: 7px; padding: 0 12px; font-size: 11px; font-weight: 600; color: #f7f4ee;
+      transition: all 240ms ease;
+    }
+    .island-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: #52525b;
+    }
+    .island.live { min-width: 158px; }
+    .island.live .island-dot {
+      background: #34d399;
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+      animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.25); opacity: 0.7; }
+    }
+
+    /* Screen Main Body */
+    .screen-body {
+      flex: 1; display: flex; flex-direction: column; align-items: center;
+      justify-content: space-between; padding: 14px 22px 24px; min-height: 0;
+    }
+    .call-meta { text-align: center; }
+    .call-label {
+      font-size: 12px; color: rgba(247, 244, 238, 0.62); letter-spacing: 0.04em;
+    }
+    .caller-name {
+      margin-top: 4px; font-size: 28px; font-weight: 600; letter-spacing: -0.025em;
+    }
+    .call-timer {
+      margin-top: 4px; font-size: 14px; color: rgba(247, 244, 238, 0.72);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Glowing Orb (Nano Banana Artwork + Dynamic Audio Scale) */
+    .orb-stage {
+      width: 214px; height: 214px; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      margin: 4px 0;
+    }
+    .orb-ring {
+      position: absolute; inset: 0; border-radius: 50%;
+      border: 1px solid rgba(242, 178, 99, 0.28);
+      transform: scale(var(--orb-scale, 1));
+      transition: transform 90ms linear;
+    }
+    .orb-glow {
+      position: absolute; inset: 14px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(235, 118, 66, 0.42) 0%, rgba(195, 69, 28, 0) 72%);
+      filter: blur(18px);
+      transform: scale(var(--orb-scale, 1));
+      transition: transform 90ms linear;
+    }
+    .orb-img {
+      width: 176px; height: 176px; border-radius: 50%; object-fit: cover;
+      position: relative; z-index: 2;
+      box-shadow: 0 0 42px rgba(217, 99, 52, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.14);
+      transform: scale(var(--orb-scale, 1));
+      transition: transform 90ms linear;
+      animation: orb-float 6s ease-in-out infinite;
+    }
+    @keyframes orb-float {
+      0%, 100% { filter: saturate(1) brightness(1); }
+      50% { filter: saturate(1.12) brightness(1.06); }
+    }
+
+    /* Live Caption Bubble inside Phone */
+    .caption {
+      width: 100%; min-height: 46px; max-height: 68px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(14px);
+      border-radius: 16px; padding: 10px 14px;
+      font-size: 12.5px; line-height: 1.42; color: rgba(247, 244, 238, 0.92);
+      text-align: center;
+      text-wrap: balance;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    /* In-phone Keypad Overlay */
+    .keypad-overlay {
+      width: 100%; display: none; grid-template-columns: repeat(3, 1fr); gap: 10px;
+      padding: 6px 8px;
+    }
+    .keypad-overlay.show { display: grid; }
+    .kbtn {
+      height: 54px; border-radius: 999px; border: 0;
+      background: rgba(255, 255, 255, 0.14); color: #fff;
+      font-size: 20px; font-weight: 500; cursor: pointer;
+    }
+    .kbtn:hover { background: rgba(255, 255, 255, 0.24); }
+    .kbtn small { display: block; font-size: 9px; opacity: 0.65; letter-spacing: 0.1em; }
+
+    /* iOS Circular Call Controls */
+    .ios-controls {
+      width: 100%; display: grid; grid-template-columns: repeat(3, 1fr);
+      gap: 14px 12px; justify-items: center; margin-top: 4px;
+    }
+    .ctrl { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    .ctrl button {
+      width: 56px; height: 56px; border-radius: 50%; border: 0;
+      background: rgba(255, 255, 255, 0.13); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background 140ms ease, transform 120ms ease;
+    }
+    .ctrl button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.24); transform: scale(1.04); }
+    .ctrl button:disabled { opacity: 0.35; cursor: not-allowed; }
+    .ctrl button.active { background: #f7f4ee; color: #161513; }
+    .ctrl button.call-green { background: #22c55e; color: #fff; width: 64px; height: 64px; }
+    .ctrl button.call-red { background: #ef4444; color: #fff; width: 64px; height: 64px; }
+    .ctrl label { font-size: 11px; color: rgba(247, 244, 238, 0.72); }
+
+    .home-bar {
+      width: 120px; height: 4px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.38); margin: 0 auto 8px;
+    }
+
+    /* Right Live Transcript & Quick Text */
+    .right-col {
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 22px; padding: 18px; backdrop-filter: blur(18px);
+      display: flex; flex-direction: column; height: 620px;
+    }
+    .rc-head {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 10px; border-bottom: 1px solid var(--line);
+    }
+    .rc-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .rc-tabs { display: inline-flex; gap: 6px; }
+    .rc-tabs button {
+      border: 1px solid var(--line); background: transparent; color: var(--muted);
+      border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .rc-tabs button.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+    .transcript {
+      flex: 1; overflow-y: auto; padding: 12px 0; display: flex; flex-direction: column; gap: 10px;
+    }
+    .bubble {
+      max-width: 88%; padding: 9px 12px; border-radius: 14px;
+      font-size: 13px; line-height: 1.45; word-break: break-word;
+    }
+    .bubble.you { align-self: flex-end; background: var(--ink); color: var(--bg); border-bottom-right-radius: 4px; }
+    .bubble.ai { align-self: flex-start; background: var(--accent-soft); color: var(--ink); border-bottom-left-radius: 4px; }
+    .bubble.sys { align-self: center; font-size: 11px; color: var(--muted); background: transparent; padding: 2px 6px; }
+
+    pre.proto {
+      flex: 1; margin: 12px 0; padding: 12px; border-radius: 14px;
+      background: #141416; color: #e7e5e0; overflow: auto;
+      font-size: 11px; line-height: 1.45; font-family: ui-monospace, Menlo, monospace;
+      white-space: pre-wrap; word-break: break-all; display: none;
+    }
+    pre.proto.show { display: block; }
+    .transcript.hide { display: none; }
+
+    .composer {
+      display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);
+    }
+    .composer input {
+      flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--bg); color: var(--ink); padding: 9px 14px; font-size: 13px; outline: none;
+    }
+    .composer button {
+      border: 0; border-radius: 999px; background: var(--accent); color: #fff;
+      padding: 0 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .composer button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .rc-foot {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-top: 8px; font-size: 11px; color: var(--muted);
+    }
+    .rc-foot a { color: var(--accent); text-decoration: none; }
+    .rc-foot button {
+      border: 0; background: transparent; color: var(--accent);
+      font-size: 11px; font-weight: 600; cursor: pointer; padding: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/assets/logo.png" alt="CallPilot" />
+      <span class="brand-name">CallPilot</span>
+      <span class="brand-tag">Twilio Voice AI Hackathon</span>
+    </div>
+    <div class="top-actions">
+      <select id="voiceSelect" class="icon-pill" aria-label="Voice">
+        <option value="Aoede">Aoede · Warm</option>
+        <option value="Puck">Puck · Natural</option>
+        <option value="Kore">Kore · Crisp</option>
+        <option value="Charon">Charon · Deep</option>
+      </select>
+      <div class="seg" role="group" aria-label="Language">
+        <button id="langEn" class="active" type="button">EN</button>
+        <button id="langZh" type="button">中文</button>
+      </div>
+      <button id="themeToggle" class="icon-pill" type="button">Dark</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- Left Editorial Intro -->
+    <section class="left-col">
+      <div class="kicker" id="kicker">Live Virtual Phone Demo</div>
+      <h1 class="headline" id="headline">A voice agent you actually want to call.</h1>
+      <p class="lead" id="lead">
+        Powered by Twilio ConversationRelay and Gemini 4 Live native audio. Tap the green call button to speak, interrupt naturally, or press 0 to transfer.
+      </p>
+
+      <div class="metrics-row">
+        <div>
+          <div class="metric-num accent" id="mTtfb">0.61s</div>
+          <div class="metric-lbl" id="mTtfbLbl">First audio</div>
+        </div>
+        <div>
+          <div class="metric-num" id="mTurns">0 / 0</div>
+          <div class="metric-lbl" id="mTurnsLbl">Turns / Barge-in</div>
+        </div>
+        <div>
+          <div class="metric-num" id="mEngine">24 kHz</div>
+          <div class="metric-lbl" id="mEngineLbl">Native PCM</div>
+        </div>
+      </div>
+
+      <div class="preset-title" id="presetTitle">Try a scenario</div>
+      <div class="presets" id="presets"></div>
+    </section>
+
+    <!-- Center Titanium iPhone -->
+    <section class="phone-wrap">
+      <div class="iphone">
+        <div class="screen">
+          <div class="ios-top">
+            <span id="iosClock">9:41</span>
+            <div class="island" id="island">
+              <span class="island-dot"></span>
+              <span id="islandText">Ready</span>
+            </div>
+            <span style="font-size:11px;letter-spacing:0.02em;">5G ▮▮▮</span>
+          </div>
+
+          <div class="screen-body">
+            <div class="call-meta">
+              <div class="call-label" id="callLabel">Twilio AI Line · +1 (737) 250-8034</div>
+              <div class="caller-name">CallPilot AI</div>
+              <div class="call-timer" id="callTimer">Tap Call to start</div>
+            </div>
+
+            <div class="orb-stage" id="orbStage">
+              <div class="orb-glow"></div>
+              <div class="orb-ring"></div>
+              <img class="orb-img" src="/assets/orb.png" alt="CallPilot AI Orb" />
+            </div>
+
+            <div class="keypad-overlay" id="keypadOverlay"></div>
+
+            <div class="caption" id="caption">
+              Press the green button to start a live native-audio call.
+            </div>
+
+            <div class="ios-controls">
+              <div class="ctrl">
+                <button id="btnMic" type="button" disabled aria-label="Mic">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3M8 22h8"/></svg>
+                </button>
+                <label id="lblMic">Mic</label>
+              </div>
+              <div class="ctrl">
+                <button id="btnKeypad" type="button" disabled aria-label="Keypad">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="6" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+                </button>
+                <label id="lblKeypad">Keypad</label>
+              </div>
+              <div class="ctrl">
+                <button id="btnInterrupt" type="button" disabled aria-label="Interrupt">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+                </button>
+                <label id="lblInterrupt">Interrupt</label>
+              </div>
+
+              <div class="ctrl"></div>
+              <div class="ctrl">
+                <button id="btnCall" class="call-green" type="button" aria-label="Call or Hang Up">
+                  <svg id="callIcon" width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8a15.2 15.2 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2z"/></svg>
+                </button>
+                <label id="lblCall">Call</label>
+              </div>
+              <div class="ctrl"></div>
+            </div>
+          </div>
+
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Live Transcript / Protocol Drawer -->
+    <section class="right-col">
+      <div class="rc-head">
+        <span class="rc-title" id="rcTitle">Live Transcript</span>
+        <div class="rc-tabs">
+          <button id="tabChat" class="active" type="button">Chat</button>
+          <button id="tabProto" type="button">Twilio JSON</button>
+        </div>
+      </div>
+
+      <div id="transcript" class="transcript">
+        <div class="bubble sys" id="emptyBubble">No active call yet.</div>
+      </div>
+      <pre id="protoLog" class="proto"></pre>
+
+      <div class="composer">
+        <input id="textInput" type="text" placeholder="Type a message or speak into mic..." />
+        <button id="btnSend" type="button" disabled>Send</button>
+      </div>
+      <div class="rc-foot">
+        <span><a href="/twiml" target="_blank">/twiml</a> · <a href="/health" target="_blank">/health</a> · MIT</span>
+        <button id="btnExport" type="button">Export JSON</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const I18N = {
+      en: {
+        kicker: 'Live Virtual Phone Demo',
+        headline: 'A voice agent you actually want to call.',
+        lead: 'Powered by Twilio ConversationRelay and Gemini 4 Live native audio. Tap Call to speak, interrupt anytime, or press 0 to transfer.',
+        mTtfbLbl: 'First audio',
+        mTurnsLbl: 'Turns / Barge-in',
+        mEngineLbl: 'Native PCM',
+        presetTitle: 'Try a scenario',
+        ready: 'Ready',
+        connecting: 'Calling...',
+        live: 'Live Call',
+        tapCall: 'Tap Call to start',
+        captionIdle: 'Tap Call to start a live voice call.',
+        mic: 'Mic',
+        micOn: 'Listening',
+        keypad: 'Keypad',
+        interrupt: 'Interrupt',
+        call: 'Call',
+        end: 'End',
+        rcTitle: 'Live Transcript',
+        tabChat: 'Chat',
+        tabProto: 'Twilio JSON',
+        empty: 'No active call yet.',
+        placeholder: 'Type a message or speak into mic...',
+        send: 'Send',
+        exportBtn: 'Export JSON',
+        themeDark: 'Dark',
+        themeLight: 'Paper',
+        greetPrompt: 'Greet the caller warmly in one short English sentence as CallPilot.',
+        sysInterrupted: 'Interrupted by caller barge-in.',
+        sysEndCall: 'Hang-up detected — disconnecting cleanly...',
+        sysEnded: 'Call ended.',
+        presets: [
+          { id: 'book', title: 'Book a table', sub: '2 guests · 7 PM', text: 'Hi, can you book a table for two at 7 PM tonight?' },
+          { id: 'support', title: 'Order status', sub: 'Support & escalation', text: 'Hi, I want to check the status of my recent order.' },
+          { id: 'operator', title: 'Human handoff', sub: 'DTMF 0 routing', dtmf: '0' },
+          { id: 'bye', title: 'Voice hang-up', sub: 'Clean disconnect', text: 'Thanks, please hang up now. Goodbye!' },
+        ],
+      },
+      zh: {
+        kicker: '线上虚拟电话演示',
+        headline: '一通真正打得通、敢打断的 AI 电话。',
+        lead: '基于 Twilio ConversationRelay 与 Gemini 4 Live 原生音频。点击绿色拨号键直接开口对话，随时插话打断或按 0 转人工。',
+        mTtfbLbl: '首包开口',
+        mTurnsLbl: '轮数 / 打断',
+        mEngineLbl: '原生音频',
+        presetTitle: '快捷场景',
+        ready: '就绪',
+        connecting: '呼叫中...',
+        live: '通话中',
+        tapCall: '点击拨号键开始',
+        captionIdle: '点击绿色拨号键，开启实时通话。',
+        mic: '麦克风',
+        micOn: '监听中',
+        keypad: '拨号盘',
+        interrupt: '打断',
+        call: '拨号',
+        end: '挂断',
+        rcTitle: '实时对话记录',
+        tabChat: '对话',
+        tabProto: '协议帧',
+        empty: '尚未开始通话。',
+        placeholder: '输入文字发送，或点击手机上的麦克风说话...',
+        send: '发送',
+        exportBtn: '导出纪要',
+        themeDark: '暗黑',
+        themeLight: '暖纸',
+        greetPrompt: '用一句简短自然的话作为 CallPilot 向来电者打招呼。',
+        sysInterrupted: 'AI 已被你的声音实时打断。',
+        sysEndCall: '检测到挂断指令，播完告别后自动断开...',
+        sysEnded: '通话已结束。',
+        presets: [
+          { id: 'book', title: '餐厅订位', sub: '今晚 7 点 · 两人', text: '你好，帮我预约今晚七点两个人靠窗的位置。' },
+          { id: 'support', title: '订单查询', sub: '客服咨询', text: '你好，我想查一下最近一笔订单的状态。' },
+          { id: 'operator', title: '转接人工', sub: '模拟按 0', dtmf: '0' },
+          { id: 'bye', title: '口头挂断', sub: '说再见自动挂', text: '好的谢谢，可以挂断了，再见！' },
+        ],
+      },
+    };
+
+    const KEYS = [
+      ['1',''],['2','ABC'],['3','DEF'],
+      ['4','GHI'],['5','JKL'],['6','MNO'],
+      ['7','PQRS'],['8','TUV'],['9','WXYZ'],
+      ['*',''],['0','OPER'],['#',''],
+    ];
+
+    const $ = (id) => document.getElementById(id);
+    let uiLang = 'en';
+    let ws = null;
+    let playCtx = null;
+    let nextPlayTime = 0;
+    let activeSources = [];
+    let micCtx = null;
+    let micStream = null;
+    let micProcessor = null;
+    let micOn = false;
+    let keypadOpen = false;
+    let timerHandle = null;
+    let callStartMs = 0;
+    let sendStartMs = 0;
+    let gotFirstAudio = false;
+    let turns = 0;
+    let bargeIns = 0;
+    let curAiEl = null;
+    let curInEl = null;
+    let history = [];
+    let orbScale = 1;
+
+    // Live clock inside iPhone
+    function tickClock() {
+      const d = new Date();
+      $('iosClock').textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    tickClock(); setInterval(tickClock, 15000);
+
+    // Smooth orb breathing tied to audio amplitude
+    function animOrb() {
+      orbScale += (1 - orbScale) * 0.14;
+      $('orbStage').style.setProperty('--orb-scale', orbScale.toFixed(3));
+      requestAnimationFrame(animOrb);
+    }
+    animOrb();
+
+    // Build in-phone keypad
+    KEYS.forEach(([k, sub]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'kbtn';
+      b.innerHTML = `${k}${sub ? `<small>${sub}</small>` : ''}`;
+      b.onclick = () => sendDtmf(k);
+      $('keypadOverlay').appendChild(b);
+    });
+
+    function renderPresets() {
+      const box = $('presets'); box.innerHTML = '';
+      I18N[uiLang].presets.forEach((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'preset-btn';
+        b.innerHTML = `<strong>${p.title}</strong><span>${p.sub}</span>`;
+        b.onclick = () => {
+          if (!ws || ws.readyState !== WebSocket.OPEN) {
+            startCall(() => { p.dtmf ? sendDtmf(p.dtmf) : sendText(p.text); });
+            return;
+          }
+          p.dtmf ? sendDtmf(p.dtmf) : sendText(p.text);
+        };
+        box.appendChild(b);
+      });
+    }
+
+    function applyLang(lang) {
+      uiLang = lang;
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      $('langEn').classList.toggle('active', lang === 'en');
+      $('langZh').classList.toggle('active', lang === 'zh');
+      const t = I18N[lang];
+      $('kicker').textContent = t.kicker;
+      $('headline').textContent = t.headline;
+      $('lead').textContent = t.lead;
+      $('mTtfbLbl').textContent = t.mTtfbLbl;
+      $('mTurnsLbl').textContent = t.mTurnsLbl;
+      $('mEngineLbl').textContent = t.mEngineLbl;
+      $('presetTitle').textContent = t.presetTitle;
+      $('lblMic').textContent = micOn ? t.micOn : t.mic;
+      $('lblKeypad').textContent = t.keypad;
+      $('lblInterrupt').textContent = t.interrupt;
+      $('lblCall').textContent = (ws && ws.readyState === WebSocket.OPEN) ? t.end : t.call;
+      $('rcTitle').textContent = t.rcTitle;
+      $('tabChat').textContent = t.tabChat;
+      $('tabProto').textContent = t.tabProto;
+      $('textInput').placeholder = t.placeholder;
+      $('btnSend').textContent = t.send;
+      $('btnExport').textContent = t.exportBtn;
+      $('themeToggle').textContent = document.documentElement.dataset.theme === 'dark' ? t.themeLight : t.themeDark;
+      if ($('emptyBubble')) $('emptyBubble').textContent = t.empty;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        $('islandText').textContent = t.ready;
+        $('callTimer').textContent = t.tapCall;
+        $('caption').textContent = t.captionIdle;
+      }
+      renderPresets();
+    }
+
+    function ts() { return new Date().toTimeString().slice(0, 8); }
+    function addLog(tag, txt) {
+      const el = $('protoLog');
+      el.textContent += `[${ts()}] ${tag} ${txt}\n`;
+      if (el.textContent.length > 22000) el.textContent = el.textContent.slice(-16000);
+      el.scrollTop = el.scrollHeight;
+    }
+    function addBubble(cls, text) {
+      const empty = $('emptyBubble'); if (empty) empty.remove();
+      const d = document.createElement('div');
+      d.className = `bubble ${cls}`;
+      d.textContent = text;
+      $('transcript').appendChild(d);
+      $('transcript').scrollTop = $('transcript').scrollHeight;
+      return d;
+    }
+    function ensurePlayCtx() {
+      if (!playCtx) playCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      if (playCtx.state === 'suspended') playCtx.resume();
+    }
+    function stopPlayback() {
+      for (const s of activeSources) { try { s.stop(); } catch (_) {} }
+      activeSources = [];
+      if (playCtx) nextPlayTime = playCtx.currentTime;
+    }
+    function queuePcm24k(b64) {
+      ensurePlayCtx();
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const samples = bytes.length >> 1;
+      const f32 = new Float32Array(samples);
+      const view = new DataView(bytes.buffer);
+      let sum = 0;
+      for (let i = 0; i < samples; i++) {
+        const v = view.getInt16(i * 2, true) / 32768;
+        f32[i] = v; sum += v * v;
+      }
+      const amp = Math.sqrt(sum / Math.max(1, samples));
+      orbScale = Math.max(orbScale, 1 + Math.min(0.24, amp * 1.1));
+      const buf = playCtx.createBuffer(1, samples, 24000);
+      buf.copyToChannel(f32, 0);
+      const src = playCtx.createBufferSource();
+      src.buffer = buf; src.connect(playCtx.destination);
+      const now = playCtx.currentTime;
+      if (nextPlayTime < now + 0.02) nextPlayTime = now + 0.02;
+      src.start(nextPlayTime); nextPlayTime += buf.duration;
+      activeSources.push(src);
+      src.onended = () => { activeSources = activeSources.filter((x) => x !== src); };
+    }
+    function floatTo16kPcmB64(input, inRate) {
+      const ratio = inRate / 16000;
+      const outLen = Math.floor(input.length / ratio);
+      const out = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      const bytes = new Uint8Array(out.buffer);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    function setCallUi(on) {
+      const t = I18N[uiLang];
+      $('island').classList.toggle('live', on);
+      $('islandText').textContent = on ? t.live : t.ready;
+      $('btnMic').disabled = !on;
+      $('btnKeypad').disabled = !on;
+      $('btnInterrupt').disabled = !on;
+      $('btnSend').disabled = !on;
+      $('btnCall').className = on ? 'call-red' : 'call-green';
+      $('lblCall').textContent = on ? t.end : t.call;
+      if (!on) {
+        keypadOpen = false;
+        $('keypadOverlay').classList.remove('show');
+        $('orbStage').style.display = 'flex';
+        $('btnKeypad').classList.remove('active');
+      }
+    }
+
+    function stopMic() {
+      micOn = false;
+      $('btnMic').classList.remove('active');
+      $('lblMic').textContent = I18N[uiLang].mic;
+      if (micProcessor) { micProcessor.disconnect(); micProcessor = null; }
+      if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
+      if (micStream) { micStream.getTracks().forEach((tr) => tr.stop()); micStream = null; }
+    }
+    async function toggleMic() {
+      if (micOn) { stopMic(); return; }
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ensurePlayCtx();
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        micCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = micCtx.createMediaStreamSource(micStream);
+        micProcessor = micCtx.createScriptProcessor(2048, 1, 1);
+        micProcessor.onaudioprocess = (ev) => {
+          if (!micOn || !ws || ws.readyState !== WebSocket.OPEN) return;
+          const ch = ev.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+          const amp = Math.sqrt(sum / ch.length);
+          if (amp > 0.025) orbScale = Math.max(orbScale, 1 + Math.min(0.18, amp * 1.4));
+          ws.send(JSON.stringify({ type: 'audio', data: floatTo16kPcmB64(ch, micCtx.sampleRate), rate: 16000 }));
+        };
+        src.connect(micProcessor); micProcessor.connect(micCtx.destination);
+        micOn = true;
+        $('btnMic').classList.add('active');
+        $('lblMic').textContent = I18N[uiLang].micOn;
+        addLog('MIC', '16kHz PCM streaming ON');
+      } catch (e) {
+        addBubble('sys', e.message);
+      }
+    }
+
+    function sendText(text, silent) {
+      const clean = (text || '').trim();
+      if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
+      ensurePlayCtx(); stopPlayback();
+      curAiEl = null; curInEl = null;
+      sendStartMs = performance.now(); gotFirstAudio = false;
+      if (!silent) {
+        addBubble('you', clean);
+        history.push({ ts: ts(), role: 'caller', text: clean });
+      }
+      addLog('TX ->', clean);
+      ws.send(JSON.stringify({ type: 'text', text: clean }));
+      $('textInput').value = '';
+    }
+    function sendDtmf(digit) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      stopPlayback();
+      sendStartMs = performance.now(); gotFirstAudio = false;
+      addBubble('you', `DTMF: ${digit}`);
+      addLog('DTMF ->', digit);
+      ws.send(JSON.stringify({ type: 'dtmf', digit }));
+    }
+
+    function startCall(afterReady) {
+      ensurePlayCtx();
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const voice = encodeURIComponent($('voiceSelect').value);
+      const t0 = performance.now();
+      $('islandText').textContent = I18N[uiLang].connecting;
+      $('callTimer').textContent = I18N[uiLang].connecting;
+      turns = 0; bargeIns = 0; $('mTurns').textContent = '0 / 0';
+      ws = new WebSocket(`${proto}//${location.host}/ws/live?voice=${voice}&lang=${uiLang}`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'ready') {
+          setCallUi(true);
+          callStartMs = Date.now();
+          clearInterval(timerHandle);
+          timerHandle = setInterval(() => {
+            const s = Math.floor((Date.now() - callStartMs) / 1000);
+            $('callTimer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+          }, 500);
+          addLog('READY', `${msg.model} voice=${msg.voice} (${Math.round(performance.now() - t0)}ms)`);
+          if (typeof afterReady === 'function') afterReady();
+          else sendText(I18N[uiLang].greetPrompt, true);
+        } else if (msg.type === 'audio' && msg.data) {
+          if (sendStartMs && !gotFirstAudio) {
+            gotFirstAudio = true;
+            const ttfb = Math.round(performance.now() - sendStartMs);
+            $('mTtfb').textContent = `${(ttfb / 1000).toFixed(2)}s`;
+            addLog('AUDIO', `first chunk TTFB=${ttfb}ms`);
+          }
+          queuePcm24k(msg.data);
+        } else if (msg.type === 'input_transcript' && msg.text) {
+          if (!curInEl) curInEl = addBubble('you', '');
+          curInEl.textContent += msg.text;
+          $('transcript').scrollTop = $('transcript').scrollHeight;
+        } else if (msg.type === 'output_transcript' && msg.text) {
+          if (!curAiEl) curAiEl = addBubble('ai', '');
+          curAiEl.textContent += msg.text;
+          $('caption').textContent = curAiEl.textContent;
+          $('transcript').scrollTop = $('transcript').scrollHeight;
+        } else if (msg.type === 'interrupted') {
+          stopPlayback(); bargeIns++; $('mTurns').textContent = `${turns} / ${bargeIns}`;
+          curAiEl = null;
+          addBubble('sys', I18N[uiLang].sysInterrupted);
+          addLog('EVENT', 'interrupted');
+        } else if (msg.type === 'end_call') {
+          addBubble('sys', I18N[uiLang].sysEndCall);
+          addLog('END_CALL', msg.reason || 'completed');
+          const waitMs = playCtx ? Math.max(300, Math.round((nextPlayTime - playCtx.currentTime) * 1000) + 300) : 300;
+          stopMic();
+          setTimeout(() => { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'close' })); ws.close(); } }, Math.min(waitMs, 4500));
+        } else if (msg.type === 'turn_complete') {
+          if (curInEl && curInEl.textContent) history.push({ ts: ts(), role: 'caller', text: curInEl.textContent });
+          if (curAiEl && curAiEl.textContent) {
+            history.push({ ts: ts(), role: 'ai', text: curAiEl.textContent });
+            addLog('AI', curAiEl.textContent);
+            turns++; $('mTurns').textContent = `${turns} / ${bargeIns}`;
+          }
+          curAiEl = null; curInEl = null; gotFirstAudio = false; sendStartMs = 0;
+        } else if (msg.type === 'error') {
+          addBubble('sys', msg.error); addLog('ERR', msg.error);
+        }
+      };
+      ws.onclose = () => {
+        stopMic(); stopPlayback(); clearInterval(timerHandle); setCallUi(false);
+        $('callTimer').textContent = I18N[uiLang].tapCall;
+        addBubble('sys', I18N[uiLang].sysEnded);
+        addLog('CLOSE', 'disconnected');
+      };
+    }
+
+    $('btnCall').onclick = () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        stopMic(); stopPlayback(); ws.send(JSON.stringify({ type: 'close' })); ws.close();
+      } else {
+        startCall();
+      }
+    };
+    $('btnMic').onclick = toggleMic;
+    $('btnKeypad').onclick = () => {
+      keypadOpen = !keypadOpen;
+      $('btnKeypad').classList.toggle('active', keypadOpen);
+      $('keypadOverlay').classList.toggle('show', keypadOpen);
+      $('orbStage').style.display = keypadOpen ? 'none' : 'flex';
+    };
+    $('btnInterrupt').onclick = () => {
+      stopPlayback(); bargeIns++; $('mTurns').textContent = `${turns} / ${bargeIns}`;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'interrupt' }));
+      addBubble('sys', I18N[uiLang].sysInterrupted);
+      addLog('EVENT', 'manual interrupt');
+    };
+    $('btnSend').onclick = () => sendText($('textInput').value, false);
+    $('textInput').onkeydown = (e) => { if (e.key === 'Enter') sendText($('textInput').value, false); };
+    $('tabChat').onclick = () => {
+      $('tabChat').classList.add('active'); $('tabProto').classList.remove('active');
+      $('transcript').classList.remove('hide'); $('protoLog').classList.remove('show');
+    };
+    $('tabProto').onclick = () => {
+      $('tabProto').classList.add('active'); $('tabChat').classList.remove('active');
+      $('transcript').classList.add('hide'); $('protoLog').classList.add('show');
+    };
+    $('btnExport').onclick = () => {
+      const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), lang: uiLang, turns, bargeIns, transcript: history }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `callpilot-${Date.now()}.json`; a.click();
+    };
+    $('langEn').onclick = () => applyLang('en');
+    $('langZh').onclick = () => applyLang('zh');
+    $('themeToggle').onclick = () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'paper' : 'dark';
+      document.documentElement.dataset.theme = next;
+      $('themeToggle').textContent = next === 'dark' ? I18N[uiLang].themeLight : I18N[uiLang].themeDark;
+    };
+
+    applyLang('en');
+  </script>
+</body>
+</html>
