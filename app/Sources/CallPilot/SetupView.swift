@@ -1,279 +1,287 @@
 import SwiftUI
+import AppKit
 
 struct SetupView: View {
     @Bindable var state: AppState
+    private var theme: CallPilotThemeMode { state.config.themeMode }
+
+    private static let cachedOrb: NSImage? = {
+        if let path = Bundle.main.path(forResource: "orb_native", ofType: "jpg"),
+           let img = NSImage(contentsOfFile: path) {
+            return img
+        }
+        return nil
+    }()
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Header
-                HStack {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("设备与配置引导")
-                            .font(.system(size: 22, weight: .bold))
-                        Text("前置条件：MacBook + iPhone 11 及以上 · 零硬件 4 步直连")
-                            .font(.system(size: 13))
-                            .foregroundStyle(state.config.themeMode.accent)
+            VStack(alignment: .leading, spacing: 22) {
+                // Clean Header
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("设备与通道")
+                            .font(.system(size: 24, weight: .bold))
+                        Text("MacBook + iPhone 11+ · 零硬件蓝牙 HFP 直连中国电信真号")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button {
                         state.refreshEnvironment()
                     } label: {
-                        Label("重新检测全部", systemImage: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
+                        Label("重新检测", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+
+                    Button {
+                        state.selectedTab = .dialer
+                    } label: {
+                        Label("前往拨号台", systemImage: "arrow.right")
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
                     .controlSize(.regular)
                 }
 
-                // Floating Status Banner (Inspired by 遥控搭子)
-                HStack {
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Image(systemName: state.isMacBluetoothOn ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                .foregroundStyle(state.isMacBluetoothOn ? .orange : .green)
-                            Text(state.isMacBluetoothOn ? "系统蓝牙当前已开启（需关闭以释放底层给蓝牙外呼）" : "系统蓝牙已释放（已就绪，可直接蓝牙 HFP 外呼）")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
+                // Compact Single-Row Status Strip (Zero Box Clutter)
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(state.isMacBluetoothOn ? Color.orange : Color.green)
+                        .frame(width: 9, height: 9)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.isMacBluetoothOn ? "系统蓝牙已开启（外呼前请先释放）" : "HFP 通道已就绪，可直接拨打")
+                            .font(.system(size: 13.5, weight: .semibold))
                         Text(state.isMacBluetoothOn
-                             ? "CallPilot 使用底层 Skywalk HFP 独占蓝牙芯片连接手机，外呼前请先关闭 Mac 原生蓝牙（并断开蓝牙耳机避免抢占通道）；外呼结束后点「一键开启蓝牙」恢复即可。"
-                             : "当前 Mac 蓝牙芯片已可供 CallPilot 独占驱动，随时可以发起 0 延迟广播或 Gemini 4 Live 实时通话（建议搭配「国内中转 → 海外 VPS/ISP」稳压 <200ms 丝滑延迟）。")
-                            .font(.system(size: 12))
+                             ? "外呼需关闭 Mac 原生蓝牙，让 Skywalk HFP 独占驱动。"
+                             : "隧道：\(state.tunnelStatusText) · 延迟：\(state.liveLatencyText)")
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button {
-                                state.setBluetoothPower(!state.isMacBluetoothOn)
-                            } label: {
-                                Label(
-                                    state.isMacBluetoothOn ? "一键关闭蓝牙" : "一键开启蓝牙",
-                                    systemImage: state.isMacBluetoothOn ? "bolt.slash.fill" : "bolt.fill"
-                                )
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(state.isMacBluetoothOn ? .orange : .green)
+                    }
+                    Spacer()
+                    Button {
+                        state.setBluetoothPower(!state.isMacBluetoothOn)
+                    } label: {
+                        Label(
+                            state.isMacBluetoothOn ? "一键关闭蓝牙" : "恢复原生蓝牙",
+                            systemImage: state.isMacBluetoothOn ? "bolt.slash.fill" : "bolt.fill"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(state.isMacBluetoothOn ? .orange : theme.accent)
+                    .controlSize(.small)
 
-                            Button("系统蓝牙设置") {
-                                state.openBluetoothSettings()
-                            }
-                            .buttonStyle(.bordered)
+                    Button("蓝牙设置") {
+                        state.openBluetoothSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
 
-                            Button("重新检测") {
-                                state.refreshEnvironment()
-                            }
-                            .buttonStyle(.bordered)
+                    if !state.isTunnelAlive {
+                        Button("拉起隧道") {
+                            state.startTunnel()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
 
-                            if !state.isTunnelAlive {
-                                Button("拉起 10808 隧道") {
-                                    state.startTunnel()
-                                }
-                                .buttonStyle(.bordered)
+                // Main Showcase: Nano Banana Hero Orb (Left) + Clean Controls & Checklist (Right)
+                HStack(alignment: .top, spacing: 28) {
+                    // Left Hero Visual Card (replaces old grey rectangle phone)
+                    VStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(theme.accent.opacity(0.08))
+                                .frame(width: 210, height: 210)
+                            if let orb = Self.cachedOrb {
+                                Image(nsImage: orb)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 176, height: 176)
+                                    .clipShape(Circle())
+                                    .overlay(
+                                        Circle().stroke(
+                                            LinearGradient(
+                                                colors: [theme.accent.opacity(0.55), theme.callerWave.opacity(0.35)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ),
+                                            lineWidth: 2
+                                        )
+                                    )
+                                    .shadow(color: theme.accent.opacity(0.22), radius: 18, y: 8)
+                            } else {
+                                Image(systemName: "waveform.circle.fill")
+                                    .font(.system(size: 88))
+                                    .foregroundStyle(theme.accent)
                             }
                         }
-                    }
-                    .padding(18)
-                    .frame(maxWidth: 640, alignment: .leading)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
-                    )
-                    Spacer()
-                }
+                        .padding(.top, 8)
 
-                // Main Card: Left Device + Right Gain & Guide
-                HStack(alignment: .top, spacing: 28) {
-                    // Left: Phone Device Card
-                    VStack(spacing: 16) {
-                        VStack(spacing: 6) {
+                        VStack(spacing: 5) {
                             Text(state.phoneName)
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("iPhone 蓝牙 HFP 语音网关")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 16, weight: .bold))
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(state.isPhonePaired ? Color.green : Color.orange)
-                                    .frame(width: 8, height: 8)
-                                Text(state.isPhonePaired ? "已配对 · \(state.phoneAddress)" : "未检测到配对凭证")
-                                    .font(.system(size: 11))
+                                    .frame(width: 7, height: 7)
+                                Text(state.isPhonePaired ? "HFP 已配对" : "待配对")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(state.isPhonePaired ? .green : .orange)
+                            }
+                            if state.isPhonePaired {
+                                Text(state.phoneAddress)
+                                    .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .padding(14)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.blue.opacity(0.07))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color.blue.opacity(0.35), lineWidth: 1)
-                        )
 
-                        // Visual iPhone illustration
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .fill(LinearGradient(colors: [Color(white: 0.96), Color(white: 0.90)], startPoint: .top, endPoint: .bottom))
-                                .frame(width: 110, height: 210)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                        .stroke(Color.black.opacity(0.12), lineWidth: 1.5)
-                                )
-                            VStack(spacing: 14) {
-                                Capsule()
-                                    .fill(Color.black.opacity(0.75))
-                                    .frame(width: 38, height: 8)
-                                Spacer()
-                                Image(systemName: state.isPhonePaired ? "phone.connection.fill" : "iphone.slash")
-                                    .font(.system(size: 30))
-                                    .foregroundStyle(state.isPhonePaired ? .blue : .secondary)
-                                Text(state.isPhonePaired ? "HFP 就绪" : "待配对")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                            }
-                            .padding(.vertical, 14)
-                            .frame(width: 110, height: 210)
-                        }
-
-                        Button {
-                            state.refreshEnvironment()
-                        } label: {
-                            Label("立即重新检测", systemImage: "arrow.clockwise")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.blue)
-                    }
-                    .frame(width: 230)
-
-                    // Right: Gain + 4-Step Guide
-                    VStack(alignment: .leading, spacing: 18) {
-                        // Gain slider
-                        VStack(alignment: .leading, spacing: 6) {
+                        // Compact Audio Gain inside left hero card
+                        VStack(spacing: 6) {
                             HStack {
-                                Text("通话音频增益")
-                                    .font(.system(size: 14, weight: .semibold))
+                                Text("音频增益")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
                                 Spacer()
                                 Text("\(Int(state.config.gainDb)) dB")
-                                    .font(.system(size: 14, design: .monospaced))
-                                    .foregroundStyle(.primary)
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(theme.accent)
                             }
                             Slider(value: $state.config.gainDb, in: 0...18, step: 1) { _ in
                                 state.saveConfig()
                             }
-                            Text("0 dB 保持原始音量；数值越大对方听得越响，建议保持 4–8 dB 防止破音。")
-                                .font(.system(size: 11))
+                            .tint(theme.accent)
+                            Text("建议 4–8 dB 清晰不破音")
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
+                        .padding(12)
+                        .background(theme.recessedBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .frame(width: 248)
 
-                        // Step-by-step Guide Box
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 8) {
-                                Text("新手配置引导")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text("手机 + 电脑 4 步即用")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.blue.opacity(0.1))
-                                    .foregroundStyle(.blue)
-                                    .clipShape(Capsule())
-                            }
+                    // Right: Minimal 5-Item Readiness Checklist (No nested heavy borders)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            Text("链路自检清单")
+                                .font(.system(size: 15, weight: .bold))
+                            Spacer()
+                            let doneCount = [
+                                state.isHFPilotInstalled,
+                                !state.isMacBluetoothOn,
+                                state.isPhonePaired,
+                                state.isTunnelAlive || state.config.provider == .edgeBroadcast,
+                                state.hasApiKey || state.config.provider == .edgeBroadcast
+                            ].filter { $0 }.count
+                            Text("\(doneCount) / 5 就绪")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(theme.accent.opacity(0.12))
+                                .foregroundStyle(theme.accent)
+                                .clipShape(Capsule())
+                        }
 
-                            guideRow(
-                                step: "0",
+                        VStack(spacing: 10) {
+                            checkRow(
                                 ok: state.isHFPilotInstalled,
-                                title: state.isHFPilotInstalled ? "蓝牙底层驱动（HFPilot）：已安装" : "蓝牙底层驱动（HFPilot）：未安装（必装依赖）",
-                                desc: state.isHFPilotInstalled
-                                    ? "已检测到 /Applications/HFPilot.app，底层 skywalk-hfp 驱动就绪。"
-                                    : "零硬件蓝牙外呼依赖开源项目 HFPilot 提供底层驱动与首次配对，点击下方按钮前往 GitHub 下载安装。"
+                                title: "HFPilot 蓝牙底层驱动",
+                                desc: state.isHFPilotInstalled ? "已检测到 skywalk-hfp，驱动就绪" : "必装开源驱动依赖",
+                                actionTitle: state.isHFPilotInstalled ? nil : "前往下载",
+                                actionURL: URL(string: "https://github.com/maratsarbasov/HFPilot/releases")
                             )
-                            HStack(spacing: 8) {
-                                Link(destination: URL(string: "https://github.com/maratsarbasov/HFPilot/releases")!) {
-                                    Label("下载 HFPilot 蓝牙驱动 (GitHub)", systemImage: "arrow.down.circle.fill")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-
-                                Link(destination: URL(string: "https://github.com/maratsarbasov/HFPilot")!) {
-                                    Label("查看开源主页", systemImage: "safari")
-                                        .font(.system(size: 11.5))
-                                }
-                                .buttonStyle(.borderless)
-                                .controlSize(.small)
-                            }
-                            .padding(.leading, 32)
-
-                            guideRow(
-                                step: "1",
+                            checkRow(
                                 ok: !state.isMacBluetoothOn,
-                                title: "电脑端（Mac）：外呼前先关原生蓝牙",
-                                desc: "点击上方「打开蓝牙设置」关闭原生蓝牙，把蓝牙芯片让给 CallPilot 底层驱动（外呼完再打开）。"
+                                title: "Mac 原生蓝牙释放",
+                                desc: state.isMacBluetoothOn ? "请点击上方「一键关闭蓝牙」" : "蓝牙芯片已独占供 HFP 使用",
+                                actionTitle: nil,
+                                actionURL: nil
                             )
-                            guideRow(
-                                step: "2",
+                            checkRow(
                                 ok: state.isPhonePaired,
-                                title: "手机端（iPhone）：保持蓝牙开启且已完成一次配对",
-                                desc: state.isPhonePaired
-                                    ? "已自动识别配对凭证（\(state.phoneName)），无需数据线，无线直连。"
-                                    : "首次使用请打开 HFPilot 完成一次蓝牙配对，之后 CallPilot 自动复用凭证。"
+                                title: "iPhone 蓝牙配对凭证",
+                                desc: state.isPhonePaired ? "已识别 \(state.phoneName)，无线免线直连" : "请先打开 HFPilot 完成一次配对",
+                                actionTitle: nil,
+                                actionURL: nil
                             )
-                            guideRow(
-                                step: "3",
+                            checkRow(
                                 ok: state.isTunnelAlive || state.config.provider == .edgeBroadcast,
-                                title: "网络通道：\(state.tunnelStatusText)",
-                                desc: "使用 Gemini Live 时建议开启 10808 极速隧道（140ms RTT）；使用 Edge-TTS / 通义千问 / 豆包可免代理直连。"
+                                title: "网络加速通道",
+                                desc: "当前：\(state.tunnelStatusText)（Edge-TTS / 千问 / 豆包免代理）",
+                                actionTitle: nil,
+                                actionURL: nil
                             )
-                            guideRow(
-                                step: "4",
+                            checkRow(
                                 ok: state.hasApiKey || state.config.provider == .edgeBroadcast,
-                                title: "模型与凭证：\(state.config.provider.title)",
-                                desc: state.hasApiKey ? "已检测到可用 API Key，前往「拨号台」即可一键开打。" : "前往左侧「模型与音色」填入 API Key 或切换为免 Key 的本机广播模式。"
+                                title: "语音模型与凭证",
+                                desc: "\(state.config.provider.title) · \(state.hasApiKey ? "API Key 已配置" : "待配置")",
+                                actionTitle: nil,
+                                actionURL: nil
                             )
                         }
-                        .padding(16)
-                        .background(Color(white: 0.975))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color.black.opacity(0.05), lineWidth: 1)
-                        )
+
+                        HStack(spacing: 12) {
+                            Link(destination: URL(string: "https://github.com/maratsarbasov/HFPilot")!) {
+                                Label("HFPilot 开源主页", systemImage: "safari")
+                                    .font(.system(size: 11.5))
+                            }
+                            .buttonStyle(.borderless)
+                            Link(destination: URL(string: "https://github.com/tomyiyi/CallPilot")!) {
+                                Label("CallPilot 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 11.5))
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .padding(.top, 4)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(24)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color.black.opacity(0.08), lineWidth: 1)
-                )
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.line, lineWidth: 1))
             }
             .padding(24)
         }
-        .background(Color(white: 0.985))
+        .background(theme.canvasBg)
     }
 
-    private func guideRow(step: String, ok: Bool, title: String, desc: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+    private func checkRow(ok: Bool, title: String, desc: String, actionTitle: String?, actionURL: URL?) -> some View {
+        HStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(ok ? Color.green.opacity(0.15) : Color.orange.opacity(0.15))
-                    .frame(width: 22, height: 22)
-                Image(systemName: ok ? "checkmark" : step)
-                    .font(.system(size: 10, weight: .bold))
+                    .fill(ok ? Color.green.opacity(0.14) : Color.orange.opacity(0.16))
+                    .frame(width: 24, height: 24)
+                Image(systemName: ok ? "checkmark" : "exclamationmark")
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(ok ? .green : .orange)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                 Text(desc)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
+            Spacer()
+            if let at = actionTitle, let url = actionURL {
+                Link(at, destination: url)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(theme.recessedBg)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
