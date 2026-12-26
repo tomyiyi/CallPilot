@@ -162,14 +162,22 @@ struct DialerView: View {
                     metricBlock(val: "\(state.todayCallCount) 通", lbl: "今日已拨", accent: false)
                 }
 
-                // Quick link to Google AI Studio official quota dashboard
-                HStack(spacing: 6) {
-                    Image(systemName: "gauge.with.dots.needle.33percent")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Link("查看 Gemini 官方实时额度 ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                // Quick link to Google AI Studio official quota dashboard + Rehearse Mode
+                HStack(spacing: 8) {
+                    Link("Gemini 额度 ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(theme.accent)
+                    Spacer()
+                    Button {
+                        state.runRehearseCall()
+                    } label: {
+                        Label("免蓝牙彩排", systemImage: "play.circle")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(theme.accent)
+                    .controlSize(.small)
+                    .disabled(state.isCalling)
                 }
 
                 // 2x3 Commercial Scenario Grid

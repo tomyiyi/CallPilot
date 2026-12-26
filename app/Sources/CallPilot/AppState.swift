@@ -210,6 +210,27 @@ final class AppState: @unchecked Sendable {
         }
     }
 
+    func runRehearseCall() {
+        guard !isCalling else { return }
+        callLogs.append("[REHEARSE] 正在执行免蓝牙本地彩排（不拨真号）...")
+        let script = callerScript
+        let prompt = config.livePrompt
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = CallEngineBridge.runShell(
+                "/usr/bin/python3 \"\(script)\" --rehearse --prompt \"\(prompt.replacingOccurrences(of: "\"", with: "'"))\"",
+                timeoutSec: 15
+            )
+            DispatchQueue.main.async {
+                let text = res.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    self.callLogs.append(contentsOf: text.components(separatedBy: "\n").filter { !$0.isEmpty })
+                }
+                self.refreshRecordings()
+                self.callLogs.append("[REHEARSE] 完成，可在「录音记录」直接回放测试录音。")
+            }
+        }
+    }
+
     func toggleHumanTakeover() {
         isHumanTakeover.toggle()
         let msg = isHumanTakeover

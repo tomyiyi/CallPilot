@@ -46,6 +46,13 @@ class TestCallPilotP0(unittest.TestCase):
         tool_names = [d["name"] for d in setup["tools"][0]["functionDeclarations"]]
         self.assertIn("end_call", tool_names)
         self.assertIn("send_dtmf", tool_names)
+        self.assertIn("create_booking", tool_names)
+        self.assertIn("AMD/IVR", setup["systemInstruction"]["parts"][0]["text"])
+
+    def test_classify_greeting_amd(self):
+        self.assertEqual(callpilot_cli.classify_greeting("您好，业务查询请按1，人工服务请按0"), "ivr")
+        self.assertEqual(callpilot_cli.classify_greeting("Please leave a message after the tone"), "voicemail")
+        self.assertEqual(callpilot_cli.classify_greeting("喂，你好，哪位？"), "human")
 
     def test_generate_dtmf_pcm_produces_valid_16bit_frames(self):
         pcm = callpilot_cli.generate_dtmf_pcm("10#", sample_rate=16000, tone_ms=100, gap_ms=50)

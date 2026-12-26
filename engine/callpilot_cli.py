@@ -163,6 +163,53 @@ class CallJournal:
         return out_path
 
 
+def classify_greeting(text: str) -> str:
+    """AMD (Answering Machine / IVR Detection): 识别接通首句为 human / ivr / voicemail。"""
+    t = (text or "").lower()
+    voicemail_kw = (
+        "语音信箱", "留言", "无人接听", "无法接通", "您拨打的电话", "关机", "不在服务区",
+        "voicemail", "leave a message", "after the tone", "not available",
+    )
+    ivr_kw = (
+        "请按", "分机", "按键", "人工服务", "欢迎致电", "业务查询", "返回上一级",
+        "press 1", "press 0", "press ", "extension", "main menu", "for sales", "for support",
+    )
+    if any(k in t for k in voicemail_kw):
+        return "voicemail"
+    if any(k in t for k in ivr_kw):
+        return "ivr"
+    return "human"
+
+
+def run_rehearse_mode(prompt: str, tts_voice: str = "zh-CN-XiaoxiaoNeural", text: str = "") -> Path:
+    """免蓝牙本地彩排模式（源自 HFPilot v0.1.2）：不拨真号，生成可播放测试录音与摘要。"""
+    import math
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    rec_root = Path.home() / ".local" / "share" / "callpilot" / "call_records"
+    rec_dir = rec_root / f"{ts}_rehearse"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+    journal = CallJournal(rec_dir, number="rehearse-local", provider="rehearse", model=tts_voice)
+    sample_line = (text or prompt[:60] or "您好，这是灵犀外呼免蓝牙彩排测试。").strip()
+    journal.append_transcript("助手", sample_line)
+    journal.append_transcript("彩排", "已收到，本地通道与录音落盘正常。")
+    wav_path = rec_dir / "conversation.wav"
+    sr = 16000
+    dur = 2.0
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        frames = [
+            struct.pack("<h", int(11000 * min(1.0, (i / sr) * 20) * min(1.0, (dur - i / sr) * 10) * math.sin(2 * math.pi * (523.25 if (i / sr) < 1.0 else 659.25) * (i / sr))))
+            for i in range(int(sr * dur))
+        ]
+        w.writeframes(b"".join(frames))
+    summary_path = journal.finalize(end_reason="rehearse_ok")
+    print(f"[REHEARSE] 免蓝牙彩排完成: {wav_path} ({wav_path.stat().st_size} bytes)", flush=True)
+    print(f"[JOURNAL] 彩排摘要已保存: {summary_path}", flush=True)
+    return summary_path
+
+
 def build_gemini_setup_msg(
     prompt: str,
     voice_name: str = "Aoede",
@@ -170,7 +217,13 @@ def build_gemini_setup_msg(
     model: str = MODEL,
     resumption_handle: str = "",
 ) -> dict:
-    """构建 Gemini Live P0 生产级 setup 消息（双轨转写 + 上下文压缩 + 会话续传 + end_call/send_dtmf）。"""
+    """构建 Gemini Live P0 生产级 setup 消息（双轨转写 + 上下文压缩 + 会话续传 + AMD/IVR + end_call/send_dtmf/create_booking）。"""
+    amd_guard = (
+        "\n\n[AMD/IVR 首句识别守卫] 接通前 3 秒先判断对方类型："
+        "1) 若听到语音导航菜单（如“请按1”“press 1”），保持简短并调用 send_dtmf 按对应按键；"
+        "2) 若听到语音信箱/无人接听/留言提示，简短留一句回电说明后调用 end_call 挂机；"
+        "3) 若为真人接听，正常自然简短对话。"
+    )
     setup: dict = {
         "model": model,
         "generationConfig": {
@@ -181,7 +234,7 @@ def build_gemini_setup_msg(
                 }
             },
         },
-        "systemInstruction": {"parts": [{"text": prompt}]},
+        "systemInstruction": {"parts": [{"text": prompt + amd_guard}]},
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
         "contextWindowCompression": {"slidingWindow": {}},
@@ -1063,9 +1116,12 @@ if __name__ == "__main__":
     ap.add_argument("--idle-timeout", type=int, default=25, help="静音超时追问/自动挂断秒数（0 关闭）")
     ap.add_argument("--max-duration", type=int, default=300, help="Live 模式最大通话秒数")
     ap.add_argument("--record", action="store_true", help="自动保存双轨与混音通话录音")
+    ap.add_argument("--rehearse", action="store_true", help="免蓝牙本地彩排模式（不拨真号，生成测试录音与摘要）")
     args = ap.parse_args()
 
-    if args.live:
+    if args.rehearse:
+        run_rehearse_mode(prompt=args.prompt, tts_voice=args.tts_voice, text=args.text)
+    elif args.live:
         if args.provider == "qwen_omni":
             asyncio.run(
                 run_qwen_omni(
