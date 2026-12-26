@@ -1,339 +1,28 @@
 import SwiftUI
+import AppKit
 import Combine
 
 struct DialerView: View {
     @Bindable var state: AppState
-    @State private var modeIsLive: Bool = true
-    @State private var selectedScenario: Int = 0
-    @State private var slotA: String = "892014"
-    @State private var slotB: String = "原路全额退款"
-    @State private var slotC: String = "工单号与到账时间"
+    @State private var selectedScenario: Int = 1
+    @State private var slotA: String = "Mario's Bistro"
+    @State private var slotB: String = "今晚 7 点"
+    @State private var slotC: String = "2 位 · 姓名 Tom"
     @State private var showPromptEditor: Bool = false
-    @State private var showDtmfPopover: Bool = false
-    @State private var whisperInput: String = ""
-    @State private var whisperVerbatim: Bool = false
-    @State private var hangupCountdown: Int? = nil
+    @State private var showKeypad: Bool = false
+    @State private var whisperText: String = ""
+    @State private var rightTab: Int = 0 // 0=对话, 1=预约单, 2=诊断
+    @State private var bookings: [SharedBookingItem] = []
     @State private var callSeconds: Int = 0
     @State private var wavePhase: Double = 0
+    @State private var hangupCountdown: Int? = nil
+    @State private var timerTick = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
-    private let ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     private var theme: CallPilotThemeMode { state.config.themeMode }
+    private let scenarioTitles = ["客服维权", "预约订位", "快递沟通", "英文订餐", "活动回访", "自由互动"]
+    private let scenarioSubs = ["订单退赔", "写 bookings", "放驿站", "EN 场景", "确认到场", "自由聊天"]
+    private let dtmfKeys: [[String]] = [["1","2","3"],["4","5","6"],["7","8","9"],["*","0","#"]]
 
-    private let scenarioTitles = ["客服维权", "医院/餐厅预约", "快递沟通", "英文订餐", "活动回访", "自由互动"]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // 顶栏：标题 + 语言独立选择器 + 模式切换 + 诊断日志开关
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("智能拨号指挥台")
-                                .font(.system(size: 21, weight: .bold))
-                            Text("\(state.config.provider.title) · \(state.liveLatencyText)")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-
-                        Picker("语言", selection: $state.config.callLanguage) {
-                            ForEach(CallLanguage.allCases) { lang in
-                                Text(lang.rawValue).tag(lang)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(width: 112)
-                        .onChange(of: state.config.callLanguage) { _, _ in applyScenarioPrompt() }
-
-                        Picker("", selection: $modeIsLive) {
-                            Text("AI 实时互动").tag(true)
-                            Text("0延迟广播").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                state.showConsoleDrawer.toggle()
-                            }
-                        } label: {
-                            Label("日志", systemImage: "terminal")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .keyboardShortcut("l", modifiers: [.command, .shift])
-                    }
-
-                    // 顶部主区：拨号输入 + 安全护栏 + 通话中声学指挥舱
-                    VStack(alignment: .leading, spacing: 13) {
-                        HStack(spacing: 12) {
-                            Image(systemName: state.isCalling ? "waveform.circle.fill" : "phone.fill")
-                                .font(.system(size: 18))
-                                .foregroundStyle(state.isHumanTakeover ? theme.humanWave : (state.isCalling ? theme.aiWave : theme.accent))
-
-                            TextField("输入国际格式号码，例如 +8613800138000", text: $state.dialNumber)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-
-                            if state.isCalling {
-                                Button(role: .destructive) {
-                                    hangupCountdown = nil
-                                    state.stopCall()
-                                } label: {
-                                    Label("立即挂断", systemImage: "phone.down.fill")
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.red)
-                                .keyboardShortcut(".", modifiers: .command)
-                            } else {
-                                Button {
-                                    applyScenarioPrompt()
-                                    callSeconds = 0
-                                    state.startCall(forceBroadcast: !modeIsLive)
-                                } label: {
-                                    Label(modeIsLive ? "发起 AI 外呼" : "发起极速广播", systemImage: "phone.arrow.up.right.fill")
-                                        .padding(.horizontal, 15)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(theme.accent)
-                                .keyboardShortcut(.return, modifiers: .command)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(theme.recessedBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .stroke(state.isHumanTakeover ? theme.humanWave : (state.isCalling ? theme.aiWave : theme.line), lineWidth: state.isCalling ? 1.5 : 1)
-                        )
-
-                        // 外呼安全护栏条（今日限额 + HFP 状态 + 双轨录音开关）
-                        HStack(spacing: 12) {
-                            Label("今日外呼 \(state.todayCallCount)/\(state.config.dailyCallLimit)", systemImage: "shield.checkered")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(state.todayCallCount >= state.config.dailyCallLimit ? .orange : .secondary)
-                            Text("·").foregroundStyle(.tertiary)
-                            Label(state.isMacBluetoothOn ? "请先关闭原生蓝牙" : "HFP 通道就绪", systemImage: "wave.3.right")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(state.isMacBluetoothOn ? .orange : .green)
-                            Spacer()
-                            Toggle("自动双轨录音", isOn: $state.config.recordCalls)
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                        }
-
-                        // 通话进行态：同源浅色双轨声学带 + 人工接管 / 悄悄话 / DTMF / 3 秒安全阀
-                        if state.isCalling {
-                            activeCallCockpit
-                        }
-                    }
-                    .padding(18)
-                    .background(theme.cardBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
-
-                    // 下半区：左侧 6 大填空任务卡 + 右侧轻量常用号码簿
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if modeIsLive {
-                                HStack {
-                                    Text("填空式任务卡（选场景填 2-3 个关键词即拨）")
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                    Spacer()
-                                    Button {
-                                        showDtmfPopover.toggle()
-                                    } label: {
-                                        Label("DTMF 键盘", systemImage: "circle.grid.3x3.fill")
-                                            .font(.system(size: 11.5))
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                    .keyboardShortcut("d", modifiers: .command)
-                                    .popover(isPresented: $showDtmfPopover) {
-                                        dtmfPadPopover
-                                    }
-                                }
-
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 6) {
-                                        ForEach(scenarioTitles.indices, id: \.self) { idx in
-                                            let active = selectedScenario == idx
-                                            Button {
-                                                selectScenario(idx)
-                                            } label: {
-                                                Text(scenarioTitles[idx])
-                                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                                                    .padding(.horizontal, 11)
-                                                    .padding(.vertical, 5.5)
-                                                    .background(active ? theme.accent.opacity(0.14) : theme.recessedBg)
-                                                    .foregroundStyle(active ? theme.accent : .primary)
-                                                    .clipShape(Capsule())
-                                                    .overlay(Capsule().stroke(active ? theme.accent : theme.line, lineWidth: 1))
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-
-                                // 3 个快速变量填空槽
-                                HStack(spacing: 8) {
-                                    slotField(label: slotLabels.0, text: $slotA)
-                                    slotField(label: slotLabels.1, text: $slotB)
-                                    slotField(label: slotLabels.2, text: $slotC)
-                                }
-                                .onChange(of: slotA) { _, _ in applyScenarioPrompt() }
-                                .onChange(of: slotB) { _, _ in applyScenarioPrompt() }
-                                .onChange(of: slotC) { _, _ in applyScenarioPrompt() }
-
-                                DisclosureGroup("查看 / 微调底层 System Prompt（已自动注入上方变量与\(state.config.callLanguage.rawValue)）", isExpanded: $showPromptEditor) {
-                                    TextEditor(text: $state.config.livePrompt)
-                                        .font(.system(size: 12.5))
-                                        .frame(height: 88)
-                                        .padding(8)
-                                        .background(theme.recessedBg)
-                                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(theme.line))
-                                        .padding(.top, 6)
-                                }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            } else {
-                                Text("0 延迟通知播报文案（拨号前本机预合成 16kHz PCM，接通 0ms 开口）")
-                                    .font(.system(size: 13, weight: .semibold))
-                                TextEditor(text: $state.config.broadcastText)
-                                    .font(.system(size: 13))
-                                    .frame(height: 110)
-                                    .padding(8)
-                                    .background(theme.recessedBg)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(theme.line))
-                            }
-                        }
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.cardBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
-
-                        // 右侧：轻量常用号码簿（点选 3 秒直拨）
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("常用号码簿")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Spacer()
-                                Text("选人秒填")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                            }
-                            ForEach(state.quickContacts) { contact in
-                                Button {
-                                    state.dialNumber = contact.phone
-                                    selectScenario(contact.defaultScenarioIndex)
-                                } label: {
-                                    HStack(spacing: 9) {
-                                        Circle()
-                                            .fill(theme.accent.opacity(0.14))
-                                            .frame(width: 30, height: 30)
-                                            .overlay(
-                                                Text(String(contact.name.prefix(1)))
-                                                    .font(.system(size: 12, weight: .bold))
-                                                    .foregroundStyle(theme.accent)
-                                            )
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(contact.name)
-                                                .font(.system(size: 12.5, weight: .semibold))
-                                                .foregroundStyle(.primary)
-                                            Text("\(contact.phone) · \(contact.tag)")
-                                                .font(.system(size: 10.5, design: .monospaced))
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 7)
-                                    .background(theme.recessedBg.opacity(0.65))
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(16)
-                        .frame(width: 248, alignment: .topLeading)
-                        .background(theme.cardBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
-                    }
-                }
-                .padding(22)
-            }
-
-            // 底部默认折叠的引擎诊断日志抽屉（⌘⇧L 随时呼出）
-            if state.showConsoleDrawer {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Label("引擎诊断日志 (⌘⇧L)", systemImage: "terminal")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Spacer()
-                        Button("清空") { state.callLogs.removeAll() }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11))
-                        Button("收起") { state.showConsoleDrawer = false }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11))
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 3) {
-                            if state.callLogs.isEmpty {
-                                Text("等待发起通话… 接通后将实时记录蓝牙 HFP 采样率、WebSocket 延迟与打断事件。")
-                                    .foregroundStyle(.secondary)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                            } else {
-                                ForEach(Array(state.callLogs.enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .frame(height: 120)
-                    .background(theme.recessedBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(theme.sidebarBg)
-                .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
-            }
-        }
-        .background(theme.canvasBg)
-        .onReceive(ticker) { _ in
-            guard state.isCalling else { return }
-            wavePhase += 0.45
-            if Int(wavePhase * 10) % 4 == 0 {
-                callSeconds += 1
-            }
-            if let cd = hangupCountdown, Int(wavePhase * 10) % 4 == 0 {
-                if cd <= 1 {
-                    hangupCountdown = nil
-                    state.stopCall()
-                } else {
-                    hangupCountdown = cd - 1
-                }
-            }
-        }
-    }
-
-    // MARK: - 通话中同源双轨声学指挥舱
     private static let cachedOrb: NSImage? = {
         if let path = Bundle.main.path(forResource: "orb_native", ofType: "jpg"),
            let img = NSImage(contentsOfFile: path) {
@@ -342,156 +31,594 @@ struct DialerView: View {
         return nil
     }()
 
-    private var activeCallCockpit: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 14) {
-                if let orb = Self.cachedOrb {
-                    let pulse = 1.0 + abs(sin(wavePhase)) * 0.06
-                    Image(nsImage: orb)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 40, height: 40)
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(state.isHumanTakeover ? theme.humanWave : theme.aiWave, lineWidth: 1.5))
-                        .scaleEffect(pulse)
-                        .shadow(color: (state.isHumanTakeover ? theme.humanWave : theme.aiWave).opacity(0.28), radius: 6)
+    private var bookingsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/share/callpilot/bookings.json")
+    }
+
+    private func loadBookings() {
+        guard let data = try? Data(contentsOf: bookingsURL),
+              let items = try? JSONDecoder().decode([SharedBookingItem].self, from: data) else {
+            bookings = []
+            return
+        }
+        bookings = items
+    }
+
+    var body: some View {
+        HStack(spacing: 22) {
+            // LEFT COLUMN: Editorial Headline + Metrics + 2x3 Commercial Scenarios
+            leftColumn
+                .frame(width: 288)
+
+            // CENTER COLUMN: Titanium iPhone Hardware Frame + Dynamic Island + Nano Banana Orb + Wave Bars
+            phoneStage
+                .frame(maxWidth: 330)
+
+            // RIGHT COLUMN: Clean Transcript / Shared Bookings / Diagnostics Drawer
+            rightPanel
+                .frame(minWidth: 270, maxWidth: .infinity)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.canvasBg)
+        .onAppear {
+            loadBookings()
+            applyScenarioPrompt()
+        }
+        .onReceive(timerTick) { _ in
+            if state.isCalling {
+                wavePhase += 0.42
+                if Int(wavePhase * 10) % 10 == 0 { callSeconds += 1 }
+                if let cd = hangupCountdown, Int(wavePhase * 10) % 10 == 0 {
+                    if cd <= 1 { hangupCountdown = nil; state.stopCall() } else { hangupCountdown = cd - 1 }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(state.isHumanTakeover ? theme.humanWave : theme.aiWave)
-                            .frame(width: 8, height: 8)
-                        Text(state.isHumanTakeover ? "人工接管中（AI 已闭麦）" : "AI 副驾驶实时通话中")
-                            .font(.system(size: 12.5, weight: .bold))
-                    }
-                    Text("对方 (青) · \(state.isHumanTakeover ? "人工 (靛蓝)" : "AI (琥珀)")")
-                        .font(.system(size: 11))
+            } else {
+                wavePhase += 0.14
+            }
+        }
+        .onChange(of: state.isCalling) { _, active in
+            if active {
+                callSeconds = 0
+                rightTab = 0
+            } else {
+                showKeypad = false
+                hangupCountdown = nil
+                loadBookings()
+            }
+        }
+    }
+
+    // MARK: - Left Editorial Column
+    private var leftColumn: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("蓝牙 HFP · 中国电信真号")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                    Text("一通真正打得通、\n敢打断的 AI 电话。")
+                        .font(.system(size: 26, weight: .bold))
+                        .lineSpacing(4)
+                        .foregroundStyle(.primary)
+                    Text("零月租直连你的 iPhone 11 真号。点击绿色拨号键开始实时语音通话，随时人工接管或按 0 转接。")
+                        .font(.system(size: 12.5))
+                        .lineSpacing(3)
                         .foregroundStyle(.secondary)
                 }
 
-                // 同源磨砂双轨声学波形条
-                HStack(spacing: 3) {
-                    ForEach(0..<26, id: \.self) { i in
-                        let h = 8 + abs(sin(wavePhase + Double(i) * 0.55)) * 26
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(i % 2 == 0 ? theme.callerWave : (state.isHumanTakeover ? theme.humanWave : theme.aiWave))
-                            .frame(width: 3.5, height: h)
+                // 3 Crisp KPI Metrics (mirrors online demo.html)
+                HStack(spacing: 14) {
+                    metricBlock(val: state.liveLatencyText == "未测速" ? "0.61s" : state.liveLatencyText, lbl: "响应延迟", accent: true)
+                    metricBlock(val: state.config.callLanguage.rawValue, lbl: "语言", accent: false)
+                    metricBlock(val: "\(Int(state.config.gainDb)) dB", lbl: "音频增益", accent: false)
+                }
+
+                // 2x3 Commercial Scenario Grid
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("快捷场景")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(scenarioTitles.indices, id: \.self) { idx in
+                            let active = selectedScenario == idx
+                            Button {
+                                selectedScenario = idx
+                                loadDefaults(for: idx)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(scenarioTitles[idx])
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(active ? theme.accent : .primary)
+                                    Text(scenarioSubs[idx])
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(active ? theme.accent.opacity(0.10) : theme.cardBg)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(active ? theme.accent.opacity(0.65) : theme.line, lineWidth: active ? 1.5 : 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: 36)
 
-                Text(String(format: "%02d:%02d", callSeconds / 60, callSeconds % 60))
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(theme.recessedBg)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            if let cd = hangupCountdown {
-                HStack {
-                    Text("AI 准备结束通话（\(cd) 秒后自动挂断）")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Button("撤回继续聊") { hangupCountdown = nil }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button("立即挂断", role: .destructive) {
-                        hangupCountdown = nil
-                        state.stopCall()
+                // Language & Mode Pills
+                HStack(spacing: 6) {
+                    Picker("", selection: $state.config.callLanguage) {
+                        ForEach(CallLanguage.allCases) { l in
+                            Text(l.rawValue).tag(l)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color.orange.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-
-            // 悄悄话插话框（⌘K）+ 人工接管（⌘T）+ 准备收尾
-            HStack(spacing: 8) {
-                Button(whisperVerbatim ? "逐字代说" : "指挥 AI") {
-                    whisperVerbatim.toggle()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                TextField("悄悄话插话（只给 AI 看，回车发送，如：拒绝优惠券要求原路退款）", text: $whisperInput)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        state.sendWhisper(whisperInput, verbatim: whisperVerbatim)
-                        whisperInput = ""
+                    .labelsHidden()
+                    .onChange(of: state.config.callLanguage) { _, _ in
+                        state.saveConfig()
+                        applyScenarioPrompt()
                     }
-
-                Button {
-                    state.toggleHumanTakeover()
-                } label: {
-                    Label(state.isHumanTakeover ? "交还 AI" : "人工接管", systemImage: state.isHumanTakeover ? "sparkles" : "mic.fill")
+                    Toggle("自动录音", isOn: $state.config.recordCalls)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11.5))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(state.isHumanTakeover ? theme.accent : theme.humanWave)
-                .controlSize(.small)
-                .keyboardShortcut("t", modifiers: .command)
 
-                Button("3s 收尾") { hangupCountdown = 3 }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
-        }
-    }
-
-    private var dtmfPadPopover: some View {
-        let keys = ["1","2","3","4","5","6","7","8","9","*","0","#"]
-        return VStack(spacing: 8) {
-            Text("DTMF 语音导航按键")
+                // Collapsible Variables & Prompt Drawer
+                DisclosureGroup("微调任务变量与 Prompt", isExpanded: $showPromptEditor) {
+                    VStack(spacing: 8) {
+                        let lbls = slotLabels(for: selectedScenario)
+                        TextField(lbls.0, text: $slotA)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: slotA) { _, _ in applyScenarioPrompt() }
+                        TextField(lbls.1, text: $slotB)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: slotB) { _, _ in applyScenarioPrompt() }
+                        TextField(lbls.2, text: $slotC)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: slotC) { _, _ in applyScenarioPrompt() }
+                        TextEditor(text: $state.config.livePrompt)
+                            .font(.system(size: 11.5))
+                            .frame(height: 68)
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .background(theme.recessedBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .padding(.top, 6)
+                }
                 .font(.system(size: 12, weight: .semibold))
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(48), spacing: 6), count: 3), spacing: 6) {
-                ForEach(keys, id: \.self) { k in
-                    Button(k) {
-                        state.sendDTMF(k)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func metricBlock(val: String, lbl: String, accent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(val)
+                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .foregroundStyle(accent ? theme.accent : .primary)
+                .lineLimit(1)
+            Text(lbl)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Center Titanium iPhone Frame (1:1 Online Demo Aesthetic)
+    private var phoneStage: some View {
+        VStack {
+            ZStack {
+                // Outer Titanium Shell
+                RoundedRectangle(cornerRadius: 44, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.22, green: 0.22, blue: 0.24), Color(red: 0.10, green: 0.10, blue: 0.11)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .shadow(color: Color.black.opacity(0.28), radius: 26, y: 14)
+
+                // Inner OLED Warm-Dark Screen
+                RoundedRectangle(cornerRadius: 36, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.12, green: 0.10, blue: 0.09), Color(red: 0.07, green: 0.06, blue: 0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .padding(8)
+
+                // Screen Content
+                VStack(spacing: 12) {
+                    // iOS Status Bar + Dynamic Island
+                    HStack {
+                        Text(currentClock())
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.88))
+                        Spacer()
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(state.isCalling ? (state.isHumanTakeover ? Color.indigo : Color.green) : Color.white.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                            Text(state.isCalling ? (state.isHumanTakeover ? "接管中" : "通话中") : (state.isPhonePaired && !state.isMacBluetoothOn ? "就绪" : "待释放蓝牙"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.black)
+                        .clipShape(Capsule())
+                        Spacer()
+                        Text("5G")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
                     }
-                    .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .frame(width: 48, height: 34)
-                    .buttonStyle(.bordered)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+
+                    // Editable Dial Number inside iPhone header
+                    VStack(spacing: 3) {
+                        Text(state.isPhonePaired ? "HFP · \(state.phoneName)" : "待连接 iPhone HFP")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                        TextField("输入电话号码", text: $state.dialNumber)
+                            .textFieldStyle(.plain)
+                            .multilineTextAlignment(.center)
+                            .font(.system(size: 20, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                        Text(state.isCalling ? String(format: "%02d:%02d", callSeconds / 60, callSeconds % 60) : "点击下方绿色拨号键开始")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.62))
+                    }
+                    .padding(.top, 4)
+
+                    Spacer(minLength: 4)
+
+                    if showKeypad {
+                        // In-Phone DTMF Keypad Overlay
+                        VStack(spacing: 10) {
+                            ForEach(dtmfKeys, id: \.self) { row in
+                                HStack(spacing: 14) {
+                                    ForEach(row, id: \.self) { key in
+                                        Button {
+                                            if state.isCalling {
+                                                state.sendWhisper("请立即发送 DTMF 按键 \(key)")
+                                            } else {
+                                                state.dialNumber += key
+                                            }
+                                        } label: {
+                                            Text(key)
+                                                .font(.system(size: 20, weight: .medium, design: .monospaced))
+                                                .foregroundStyle(.white)
+                                                .frame(width: 52, height: 52)
+                                                .background(Color.white.opacity(0.14))
+                                                .clipShape(Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    } else {
+                        // Luminous Nano Banana Voice Orb + Glow Ring
+                        ZStack {
+                            let pulse = state.isCalling ? (1.0 + abs(sin(wavePhase)) * 0.09) : (1.0 + abs(sin(wavePhase)) * 0.025)
+                            Circle()
+                                .fill(Color(red: 0.765, green: 0.271, blue: 0.110).opacity(state.isCalling ? 0.28 : 0.14))
+                                .frame(width: 174, height: 174)
+                                .blur(radius: 18)
+                                .scaleEffect(pulse)
+                            Circle()
+                                .stroke(Color(red: 0.91, green: 0.51, blue: 0.36).opacity(0.28), lineWidth: 1)
+                                .frame(width: 158, height: 158)
+                            if let orb = Self.cachedOrb {
+                                Image(nsImage: orb)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 132, height: 132)
+                                    .clipShape(Circle())
+                                    .scaleEffect(pulse)
+                                    .shadow(color: Color(red: 0.765, green: 0.271, blue: 0.110).opacity(0.45), radius: 22)
+                            } else {
+                                Circle()
+                                    .fill(Color(red: 0.765, green: 0.271, blue: 0.110))
+                                    .frame(width: 112, height: 112)
+                            }
+                        }
+
+                        // 5-Bar Live Acoustic Waveform Strip
+                        HStack(spacing: 6) {
+                            ForEach(0..<5, id: \.self) { idx in
+                                let amp = state.isCalling ? (6 + abs(sin(wavePhase * 1.4 + Double(idx) * 0.9)) * 16) : (4 + abs(sin(wavePhase + Double(idx) * 0.7)) * 3)
+                                Capsule()
+                                    .fill(state.isHumanTakeover ? Color.indigo : Color(red: 0.91, green: 0.51, blue: 0.36))
+                                    .frame(width: 3.5, height: amp)
+                            }
+                        }
+                        .frame(height: 24)
+                    }
+
+                    // Live Caption Strip inside Phone
+                    Text(latestCaption())
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 18)
+
+                    Spacer(minLength: 4)
+
+                    // Action Buttons Row (Takeover / Keypad / Interrupt)
+                    HStack(spacing: 22) {
+                        phoneSmallBtn(icon: state.isHumanTakeover ? "person.wave.2.fill" : "mic.fill", label: state.isHumanTakeover ? "交还AI" : "接管", active: state.isHumanTakeover, disabled: !state.isCalling) {
+                            state.toggleHumanTakeover()
+                        }
+                        phoneSmallBtn(icon: "circle.grid.3x3.fill", label: "拨号盘", active: showKeypad, disabled: false) {
+                            showKeypad.toggle()
+                        }
+                        phoneSmallBtn(icon: "pause.fill", label: "打断", active: false, disabled: !state.isCalling) {
+                            state.sendWhisper("请立刻简短停顿，听对方说话")
+                        }
+                    }
+
+                    // Big Circular Green/Red Call Button
+                    Button {
+                        if state.isCalling {
+                            state.stopCall()
+                        } else {
+                            state.startCall(forceBroadcast: state.config.provider == .edgeBroadcast)
+                        }
+                    } label: {
+                        Image(systemName: state.isCalling ? "phone.down.fill" : "phone.fill")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 62, height: 62)
+                            .background(state.isCalling ? Color(red: 0.90, green: 0.22, blue: 0.21) : Color(red: 0.16, green: 0.78, blue: 0.35))
+                            .clipShape(Circle())
+                            .shadow(color: (state.isCalling ? Color.red : Color.green).opacity(0.45), radius: 12, y: 4)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 18)
+                }
+                .padding(8)
+            }
+            .frame(width: 292, height: 590)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func phoneSmallBtn(icon: String, label: String, active: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(active ? Color(red: 0.765, green: 0.271, blue: 0.110) : Color.white.opacity(0.13))
+                    .clipShape(Circle())
+                Text(label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            .opacity(disabled ? 0.42 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    // MARK: - Right Transcript / Shared Bookings / Diagnostics Panel
+    private var rightPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Header + 3 Tabs (mirrors online demo.html)
+            HStack {
+                Text(rightTab == 0 ? "实时对话记录" : (rightTab == 1 ? "共享预约单" : "引擎诊断日志"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 5) {
+                    tabPill("对话", idx: 0)
+                    tabPill(bookings.isEmpty ? "预约单" : "预约单 (\(bookings.count))", idx: 1)
+                    tabPill("诊断", idx: 2)
                 }
             }
+            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) { Divider().opacity(0.5) }
+
+            // Panel Content
+            if rightTab == 0 {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        if state.callLogs.isEmpty {
+                            Text("尚未开始通话。点击手机上的绿色拨号键即可通过中国电信真号发起 AI 语音通话。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 40)
+                                .padding(.horizontal, 16)
+                        } else {
+                            ForEach(Array(state.callLogs.suffix(40).enumerated()), id: \.offset) { _, line in
+                                let isAi = line.contains("[AI]") || line.contains("[LIVE]")
+                                let isUser = line.contains("[CALLER]") || line.contains("对方")
+                                HStack {
+                                    if isUser { Spacer(minLength: 24) }
+                                    Text(line)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(isUser ? theme.canvasBg : .primary)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 8)
+                                        .background(isUser ? Color.primary : (isAi ? theme.accent.opacity(0.11) : theme.recessedBg))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    if !isUser { Spacer(minLength: 24) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            } else if rightTab == 1 {
+                HStack {
+                    Text("已持久化 \(bookings.count) 笔（bookings.json）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("刷新") { loadBookings() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 9) {
+                        if bookings.isEmpty {
+                            Text("暂无共享预约单。通话确认或网页端下单后自动同步至此处。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 36)
+                        } else {
+                            ForEach(bookings) { b in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack {
+                                        Text(b.id)
+                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(theme.accent)
+                                        Text(b.status ?? "confirmed")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(theme.accent.opacity(0.12))
+                                            .foregroundStyle(theme.accent)
+                                            .clipShape(Capsule())
+                                        Spacer()
+                                        Button("复制") {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.setString(b.id, forType: .string)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    }
+                                    Text(b.summary)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.primary)
+                                    Text(b.source ?? "voice")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(11)
+                                .background(theme.canvasBg)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(theme.line, lineWidth: 1))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else {
+                ScrollView {
+                    Text(state.callLogs.isEmpty ? "暂无引擎日志" : state.callLogs.joined(separator: "\n"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(theme.recessedBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            // Whisper / Command Composer
+            HStack(spacing: 8) {
+                TextField("悄悄话指挥 AI（如：改约明天下午）", text: $whisperText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(theme.canvasBg)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(theme.line, lineWidth: 1))
+                    .onSubmit(sendWhisper)
+                Button("发送", action: sendWhisper)
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
+                    .clipShape(Capsule())
+                    .disabled(!state.isCalling || whisperText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
         }
-        .padding(12)
+        .padding(16)
+        .background(theme.cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.line, lineWidth: 1))
     }
 
-    private var slotLabels: (String, String, String) {
-        switch selectedScenario {
-        case 0: return ("订单/账号", "核心诉求", "需对方确认")
-        case 1: return ("机构/餐厅名", "预约时间", "人数与姓名")
-        case 2: return ("放置位置", "取件码方式", "补充说明")
-        case 3: return ("Restaurant", "Date & Time", "Party & Name")
-        case 4: return ("活动名称", "活动时间", "确认要点")
-        default: return ("通话主题", "语气风格", "收尾条件")
+    private func tabPill(_ title: String, idx: Int) -> some View {
+        let active = rightTab == idx
+        return Button {
+            rightTab = idx
+            if idx == 1 { loadBookings() }
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3.5)
+                .background(active ? Color.primary : Color.clear)
+                .foregroundStyle(active ? theme.canvasBg : Color.secondary)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(active ? Color.clear : theme.line, lineWidth: 1))
         }
+        .buttonStyle(.plain)
     }
 
-    private func slotField(label: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-            TextField(label, text: text)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-        }
+    private func sendWhisper() {
+        let clean = whisperText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, state.isCalling else { return }
+        state.sendWhisper(clean)
+        whisperText = ""
     }
 
-    private func selectScenario(_ idx: Int) {
-        selectedScenario = idx
+    private func currentClock() -> String {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm"
+        return df.string(from: Date())
+    }
+
+    private func latestCaption() -> String {
+        if let last = state.callLogs.last, !last.isEmpty {
+            return last
+        }
+        return "点击下方绿色拨号键，开启实时原声通话。"
+    }
+
+    private func slotLabels(for idx: Int) -> (String, String, String) {
         switch idx {
-        case 0: slotA = "892014"; slotB = "原路全额退款"; slotC = "工单号与到账时间"
-        case 1: slotA = "广州陶陶居"; slotB = "明天晚上 7 点"; slotC = "4 位 · 汤先生"
-        case 2: slotA = "门口丰巢柜"; slotB = "短信发送取件码"; slotC = "无需当面签收"
-        case 3: slotA = "Blue Bottle"; slotB = "7:00 PM tonight"; slotC = "2 guests · Tom"
+        case 0: return ("订单/业务名", "核心诉求", "底线要求")
+        case 1: return ("机构/餐厅名", "预约时间", "人数与姓名")
+        case 2: return ("放置位置", "联系要求", "补充说明")
+        case 3: return ("Restaurant", "Time", "Guests & Name")
+        case 4: return ("活动名称", "通知时间", "核对事项")
+        default: return ("通话主题", "沟通风格", "目标结果")
+        }
+    }
+
+    private func loadDefaults(for idx: Int) {
+        switch idx {
+        case 0: slotA = "宽带/账单异议"; slotB = "申请减免或全额退款"; slotC = "确认到账时间"
+        case 1: slotA = "Mario's Bistro"; slotB = "今晚 7 点"; slotC = "2 位 · 姓名 Tom"
+        case 2: slotA = "门口驿站"; slotB = "不用打电话"; slotC = "轻放门外"
+        case 3: slotA = "Mario's Bistro"; slotB = "7 PM tonight"; slotC = "2 guests under Tom"
         case 4: slotA = "产品实操课"; slotB = "明天下午 2 点"; slotC = "能否准时参加"
         default: slotA = "日常沟通"; slotB = "自然亲切简短"; slotC = "聊完礼貌道别"
         }

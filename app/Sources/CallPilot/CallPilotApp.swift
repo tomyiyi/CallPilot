@@ -8,7 +8,7 @@ struct CallPilotApp: App {
     var body: some Scene {
         WindowGroup {
             MainContentView(state: state)
-                .frame(minWidth: 980, minHeight: 660)
+                .frame(minWidth: 1080, idealWidth: 1180, minHeight: 680, idealHeight: 740)
                 .preferredColorScheme(state.config.themeMode.preferredColorScheme)
         }
         .windowStyle(.titleBar)

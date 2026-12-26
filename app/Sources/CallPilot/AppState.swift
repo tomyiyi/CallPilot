@@ -4,7 +4,7 @@ import Observation
 
 @Observable
 final class AppState: @unchecked Sendable {
-    var selectedTab: NavTab = .setup
+    var selectedTab: NavTab = .dialer
     var config = AppConfig()
 
     // Environment & Device Status
