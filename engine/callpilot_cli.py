@@ -810,6 +810,30 @@ async def run_live(
     finally:
         summary_path = journal.finalize(end_reason=end_reason)
         print(f"[JOURNAL] 通话转写与摘要已保存: {summary_path}", flush=True)
+        try:
+            summary_obj = json.loads(summary_path.read_text(encoding="utf-8"))
+            preview = str(summary_obj.get("preview") or "通话已归档")[:100].replace('"', "'")
+            reason_txt = str(summary_obj.get("end_reason") or "completed").replace('"', "'")
+            if sys.platform == "darwin":
+                subprocess.Popen(
+                    ["osascript", "-e", f'display notification "{preview}" with title "灵犀外呼 · 通话结束 ({reason_txt})"'],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            hook_url = os.environ.get("CALLPILOT_WEBHOOK_URL", "").strip()
+            if hook_url:
+                import urllib.request as _ureq
+                req = _ureq.Request(
+                    hook_url,
+                    data=json.dumps(summary_obj, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with _ureq.urlopen(req, timeout=5):
+                    pass
+                print(f"[WEBHOOK] 已推送通话摘要至 {hook_url}", flush=True)
+        except Exception as _notify_exc:
+            print(f"[NOTIFY] 通知/Webhook 跳过: {_notify_exc}", flush=True)
         if wav_in:
             wav_in.close()
         if wav_out:

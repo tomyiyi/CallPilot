@@ -334,9 +334,29 @@ struct DialerView: View {
     }
 
     // MARK: - 通话中同源双轨声学指挥舱
+    private static let cachedOrb: NSImage? = {
+        if let path = Bundle.main.path(forResource: "orb_native", ofType: "jpg"),
+           let img = NSImage(contentsOfFile: path) {
+            return img
+        }
+        return nil
+    }()
+
     private var activeCallCockpit: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
+                if let orb = Self.cachedOrb {
+                    let pulse = 1.0 + abs(sin(wavePhase)) * 0.06
+                    Image(nsImage: orb)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 40, height: 40)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(state.isHumanTakeover ? theme.humanWave : theme.aiWave, lineWidth: 1.5))
+                        .scaleEffect(pulse)
+                        .shadow(color: (state.isHumanTakeover ? theme.humanWave : theme.aiWave).opacity(0.28), radius: 6)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Circle()
@@ -501,6 +521,7 @@ struct BatchView: View {
     @Bindable var state: AppState
     @State private var intervalSec: Int = 5
     @State private var batchUseLive: Bool = false
+    private var theme: CallPilotThemeMode { state.config.themeMode }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -567,9 +588,9 @@ struct BatchView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black.opacity(0.06)))
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.line, lineWidth: 1))
             }
 
             if state.batchContacts.isEmpty {
@@ -584,9 +605,9 @@ struct BatchView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.06)))
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.line, lineWidth: 1))
             } else {
                 List($state.batchContacts) { $contact in
                     HStack {
