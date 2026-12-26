@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://callpilot.tomyi.cn"><b>Live Virtual Phone Demo</b></a> ·
-  <a href="https://youtu.be/A2DTZ0JXXgo"><b>YouTube Demo (87s, 1080p)</b></a> ·
+  <a href="https://youtu.be/VkpPew8dIok"><b>YouTube Demo (86s, 1080p)</b></a> ·
   <a href="https://devpost.com/software/callpilot-v2-1"><b>Devpost Submission</b></a> ·
   <a href="https://callpilot.tomyi.cn/.well-known/agent.json"><b>agent.json</b></a> ·
   <a href="LICENSE"><b>MIT License</b></a>

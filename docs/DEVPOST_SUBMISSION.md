@@ -79,5 +79,5 @@ flowchart LR
 - **Cloud Run Ready**: Includes zero-secret `Dockerfile` & `.dockerignore` for instant serverless deployment (`PORT=8080`).
 
 ## Demo Video (`< 3 min`)
-- Local rendered asset: `docs/CallPilot_Twilio_Hackathon_Demo.mp4` (`1920x1080`, `86.95s`, H.264 + AAC 48kHz, narrated with real `models/gemini-4-live` `Puck` & `Aoede` voices).
-- YouTube URL: https://youtu.be/A2DTZ0JXXgo
+- Local rendered asset: `docs/CallPilot_Twilio_Hackathon_Demo_v3.mp4` (`1920x1080`, `86.27s`, H.264 + AAC 48kHz, live call in the first `15.78s`, narrated with real `models/gemini-4-live` `Puck` & `Aoede` voices, bright Nano Banana hero closing frame).
+- YouTube URL: https://youtu.be/VkpPew8dIok
