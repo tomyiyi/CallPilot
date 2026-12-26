@@ -1,17 +1,78 @@
-# CallPilot · 灵犀外呼 v2.0
+# CallPilot v2.1 · Dual-Path Real-Time Voice AI Agent
 
 <p align="center">
-  <img src="app/Resources/logo.png" width="110" alt="CallPilot Logo" />
+  <img src="app/Resources/logo.png" width="96" alt="CallPilot Logo" />
 </p>
 
 <p align="center">
-  <b>零硬件 · 零额外设备 · macOS 原生 SwiftUI + CLI 双形态 AI 语音外呼工作台</b><br/>
-  Zero-Hardware macOS Bluetooth HFP AI Voice Calling App &amp; CLI (Gemini 4 Live + Edge-TTS + Multi-Model)
+  <b>Cross-Border Multilingual AI Phone Desk · Sub-Second Native Audio (`0.61s` TTFB) · Shared Tool Calling</b><br/>
+  <b>Twilio ConversationRelay (`POST /twiml` + `WS /ws/relay`) + Gemini 4 Live (`WS /ws/live`) + Native macOS Bluetooth HFP</b>
+</p>
+
+<p align="center">
+  <img src="docs/architecture_hero.jpg" width="100%" alt="CallPilot Dual-Path Hybrid Architecture" />
+</p>
+
+<p align="center">
+  <a href="https://callpilot.tomyi.cn"><b>Live Virtual Phone Demo</b></a> ·
+  <a href="https://youtu.be/A2DTZ0JXXgo"><b>YouTube Demo (87s, 1080p)</b></a> ·
+  <a href="https://devpost.com/software/callpilot-v2-1"><b>Devpost Submission</b></a> ·
+  <a href="https://callpilot.tomyi.cn/.well-known/agent.json"><b>agent.json</b></a> ·
+  <a href="LICENSE"><b>MIT License</b></a>
 </p>
 
 ---
 
-## 🛠️ 前置条件与 3 分钟快速上手
+## Why CallPilot Stands Out (Dual-Path Hybrid Voice Bus)
+
+Most voice AI hackathon demos are either **slow 3-hop pipelines** (`STT → LLM → TTS`, 5–14s delay) or **isolated browser toys** with no real telephony path or persisted actions.
+
+**CallPilot** is a unified **Dual-Path Hybrid Voice AI Phone Desk** for cross-border SMBs (clinics, e-commerce support, real-estate tours, restaurants) that need **English, Mandarin, and Cantonese** on real calls:
+
+```mermaid
+flowchart LR
+  subgraph Cloud["Cloud Telephony & Web Path (Zero Hardware)"]
+    A["PSTN Caller / Twilio"] -->|"POST /twiml"| B["Twilio Bridge\nengine/twilio_bridge.py"]
+    C["Browser Virtual iPhone\nengine/demo.html"] -->|"WSS /ws/live\n16kHz→24kHz PCM"| B
+    B -->|"WS /ws/relay"| D["Twilio ConversationRelay\ngemini-3.5-flash-lite"]
+    B -->|"Native Audio WS\n0.61s TTFB"| E["Gemini 4 Live\nmodels/gemini-4-live"]
+  end
+  subgraph Local["Native macOS Real-SIM Path (Zero Monthly Fee)"]
+    F["iPhone Real SIM\n(Bluetooth HFP)"] <--> G["CallPilot.app\nengine/callpilot_cli.py"]
+    G <--> E
+  end
+  D --> H["Shared Booking Store\n~/.local/share/callpilot/bookings.json"]
+  E -->|"create_booking Tool Call"| H
+  G -->|"create_booking Tool Call"| H
+  H -->|"GET /api/bookings"| C
+```
+
+| Metric / Capability | Initial Cascade (STT→LLM→TTS) | CallPilot v2.1 (`WS /ws/live`) |
+| :--- | :--- | :--- |
+| **First-audio TTFB** | `~13.7s` | **`0.61s`** (direct) / `~1.2s` (tunneled) |
+| **End-of-speech AAD** | Slow fixed silence | **`350ms`** (`END_SENSITIVITY_HIGH`) |
+| **Barge-in Interruption** | Breaks or lags | **Instant playback buffer clear** |
+| **Voice Hang-up** | Manual button only | **Natural `[END_CALL]` after farewell** |
+| **Real Action Persistence** | Mock text only | **`create_booking` → `CP-xxxxx` in `/api/bookings`** |
+| **Discoverability** | None | **CORS `/.well-known/agent.json` (schema `0.3`)** |
+| **Languages** | Single language | **`EN` / `中文` / `粵語` (Cantonese via Qwen-Omni)** |
+
+### Quick Run (Cloud Bridge / Docker / Tests)
+
+```bash
+# Run all engine unit tests (Twilio ConversationRelay + HFP P0)
+PYTHONPATH=engine python3 -m unittest engine/test_twilio_bridge.py engine/test_callpilot_p0.py
+
+# Build and run the Cloud Run–ready container (zero secrets baked in)
+docker build -t callpilot-bridge .
+docker run --rm -p 8080:8080 -e LLM_API_KEY="YOUR_KEY" callpilot-bridge
+```
+
+> Full competition architecture & submission details: [docs/DEVPOST_SUBMISSION.md](docs/DEVPOST_SUBMISSION.md) · Agent guidance: [AGENTS.md](AGENTS.md)
+
+---
+
+## 🛠️ 中文完整指南：macOS 原生蓝牙 HFP 真机外呼（零硬件）
 
 ### 硬件要求（零额外外设）
 - **一台 MacBook**（推荐 Apple Silicon / macOS 14+，授权蓝牙与麦克风权限）

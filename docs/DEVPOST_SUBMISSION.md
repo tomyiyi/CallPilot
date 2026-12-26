@@ -53,6 +53,31 @@ Most AI phone demos sound great in quiet browser sandboxes and break on real pho
 - Sub-second (`0.61s`) native-audio live demo paired with verified Twilio ConversationRelay telephony.
 - Clean MIT open-source repository with zero secrets committed (`.env.local` mode `0600`, gitignored).
 
+## Architecture Write-up (`[OPTIONAL]` Bonus Section)
+CallPilot runs a **Dual-Path Hybrid Voice Bus** so both cloud telephony (`Twilio ConversationRelay` + browser `Gemini 4 Live`) and native desktop Bluetooth HFP calls execute the exact same `create_booking` tool contract and persist into one shared store (`~/.local/share/callpilot/bookings.json`):
+
+```mermaid
+flowchart LR
+  Caller["PSTN Caller / Judge"] -->|"POST /twiml"| Bridge["engine/twilio_bridge.py (aiohttp)"]
+  Browser["Virtual iPhone (/demo)"] -->|"WSS /ws/live (16k/24k PCM)"| Bridge
+  Bridge -->|"WS /ws/relay"| Relay["Twilio ConversationRelay (gemini-3.5-flash-lite)"]
+  Bridge -->|"0.61s TTFB"| Live["models/gemini-4-live"]
+  Mac["CallPilot.app (macOS HFP + Real SIM)"] -->|"create_booking"| Store["bookings.json (CP-xxxxx)"]
+  Live -->|"create_booking"| Store
+  Relay -->|"end / dtmf / interrupt"| Bridge
+  Store -->|"GET /api/bookings"| Browser
+```
+
+### Target Audience & Real-World Impact
+- Built for **cross-border multilingual SMBs** (dental/medical clinics, e-commerce support desks, real-estate viewings, restaurants) serving callers across **English, Mandarin, and Cantonese**.
+- Every demo call produces a **verifiable, persisted booking confirmation (`CP-xxxxx`)** visible immediately in the `Bookings` tab (`GET /api/bookings`) and exportable as structured JSON.
+
+### Testing Access (No Login Wall)
+- **Interactive Virtual Phone**: https://callpilot.tomyi.cn (tap the green **Call** button, try the 6 commercial scenarios, switch `EN / 中文`, view real `CP-xxxxx` orders in the **Bookings** tab, inspect raw frames in **Twilio JSON**, or press `0` for human operator handoff).
+- **Standard Agent Discovery**: https://callpilot.tomyi.cn/.well-known/agent.json (`schema_version: "0.3"`, CORS `*`).
+- **Twilio Webhook / Health**: `POST https://callpilot.tomyi.cn/twiml` · `GET https://callpilot.tomyi.cn/health`.
+- **Cloud Run Ready**: Includes zero-secret `Dockerfile` & `.dockerignore` for instant serverless deployment (`PORT=8080`).
+
 ## Demo Video (`< 3 min`)
 - Local rendered asset: `docs/CallPilot_Twilio_Hackathon_Demo.mp4` (`1920x1080`, `86.95s`, H.264 + AAC 48kHz, narrated with real `models/gemini-4-live` `Puck` & `Aoede` voices).
 - YouTube URL: https://youtu.be/A2DTZ0JXXgo
