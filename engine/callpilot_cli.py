@@ -221,11 +221,54 @@ def build_gemini_setup_msg(
                             "required": ["digits"],
                         },
                     },
+                    {
+                        "name": "create_booking",
+                        "description": "当通话中双方确认了预约、订位、回访或待办事项（含时间/人数/地点/姓名等关键信息）时，调用此工具保存并返回预约单号。",
+                        "parameters": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "summary": {"type": "STRING", "description": "简明准确的确认单摘要（如：今晚7点Mario Bistro两人靠窗位，姓名Tom）"}
+                            },
+                            "required": ["summary"],
+                        },
+                    },
                 ]
             }
         ],
     }
     return {"setup": setup}
+
+
+BOOKINGS_FILE = Path.home() / ".local" / "share" / "callpilot" / "bookings.json"
+
+
+def save_shared_booking(summary: str, source: str = "hfp-live-tool") -> dict:
+    """将确认单原子写入与 Web/Twilio 桥共享的 bookings.json。"""
+    import random
+    from datetime import datetime, timezone
+
+    text = (summary or "").strip() or "Phone booking"
+    BOOKINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    items = []
+    if BOOKINGS_FILE.exists():
+        try:
+            loaded = json.loads(BOOKINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                items = loaded
+        except Exception:
+            items = []
+    rec = {
+        "id": f"CP-{random.randint(10000, 99999)}",
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "summary": text,
+        "source": source,
+        "status": "confirmed",
+    }
+    items.insert(0, rec)
+    tmp = BOOKINGS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(items[:100], ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, BOOKINGS_FILE)
+    return rec
 
 DEFAULT_NOTICE = (
     "您好！这里是智能通知中心。"
@@ -663,6 +706,20 @@ async def run_live(
                                             "id": fc.get("id"),
                                             "name": "send_dtmf",
                                             "response": {"status": "sent", "digits": digits},
+                                        }]
+                                    }
+                                }))
+                            elif fname == "create_booking":
+                                summary = str(fargs.get("summary") or "").strip() or "Phone booking"
+                                rec = save_shared_booking(summary, source="hfp-live-tool")
+                                journal.log_event("booking_created", booking=rec)
+                                print(f"[LIVE] 已写入共享预约单: {rec['id']} | {summary}", flush=True)
+                                await ws.send(json.dumps({
+                                    "toolResponse": {
+                                        "functionResponses": [{
+                                            "id": fc.get("id"),
+                                            "name": "create_booking",
+                                            "response": {"ok": True, "booking_id": rec["id"], "status": "confirmed"},
                                         }]
                                     }
                                 }))

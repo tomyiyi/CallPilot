@@ -1,0 +1,13 @@
+.env*
+.git
+.gitignore
+.DS_Store
+__pycache__
+*.pyc
+CallPilot.app
+app/
+docs/*.mp4
+engine/twilio_verify.py
+engine/twilio_totp.py
+engine/callpilot_cli.py
+tests/
