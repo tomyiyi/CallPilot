@@ -484,11 +484,11 @@ struct DialerView: View {
         case 0:
             state.config.livePrompt = "你是一位讲地道\(lang)、冷静专业的消费者维权代表。先礼貌说明订单「\(slotA)」与诉求「\(slotB)」，如对方只给优惠券请礼貌坚定拒绝，务必确认「\(slotC)」，全程简短口语化，确认后礼貌道别并调用 end_call 挂机。"
         case 1:
-            state.config.livePrompt = "你是一位讲地道\(lang)的礼貌预约专员，帮用户预约「\(slotA)」（时间：\(slotB)，\(slotC)）。确认有位后复述时间与注意事项，若满座则询问附近可选时段，确认后致谢并调用 end_call 挂机。"
+            state.config.livePrompt = "你是一位讲地道\(lang)的礼貌预约专员，帮用户预约「\(slotA)」（时间：\(slotB)，\(slotC)）。确认有位后先调用 create_booking 工具保存确认单并复述单号，再说明注意事项；若满座则询问附近可选时段，确认后致谢并调用 end_call 挂机。"
         case 2:
             state.config.livePrompt = "你是帮主人联系快递员的\(lang)语音助手。请简洁告知：快递直接放「\(slotA)」，\(slotB)，\(slotC)，感谢辛苦，确认后礼貌道别并调用 end_call 挂机。"
         case 3:
-            state.config.livePrompt = "You are a polite, concise voice assistant speaking \(lang). Make a reservation/order at \(slotA) for \(slotC) at \(slotB). Confirm details clearly, say goodbye, and call end_call."
+            state.config.livePrompt = "You are a polite, concise voice assistant speaking \(lang). Make a reservation/order at \(slotA) for \(slotC) at \(slotB). Once confirmed, call create_booking to persist the booking and read back the booking ID, then say goodbye and call end_call."
         case 4:
             state.config.livePrompt = "你是讲地道\(lang)、热情简洁的回访专员。先问候对方，确认对方「\(slotB)」能否准时参加「\(slotA)」（重点核对：\(slotC)），听取回复后简短确认并道别，随后调用 end_call 挂断。"
         default:
