@@ -635,6 +635,68 @@ def create_app(
         rec = _save_booking({"summary": summary, "source": body.get("source", "web-console")})
         return web.json_response({"ok": True, "booking": rec})
 
+    # Open Agentic Web discovery manifest (CORS-enabled, zero secrets)
+    async def agent_manifest(_request: web.Request) -> web.Response:
+        manifest = {
+            "schema_version": "0.3",
+            "name": "CallPilot Voice Agent",
+            "description": (
+                "Bilingual (EN/ZH) real-time Voice AI Agent pairing Twilio ConversationRelay "
+                "with Gemini 4 Live native audio (0.61s TTFB), barge-in, DTMF handoff, "
+                "voice hang-up, and reservation persistence."
+            ),
+            "url": "https://callpilot.tomyi.cn",
+            "demo_url": "https://callpilot.tomyi.cn/demo",
+            "source_repository": "https://github.com/tomyiyi/CallPilot",
+            "license": "MIT",
+            "runtime": "browser-native-and-cloud-relay",
+            "consent_required": True,
+            "agents": [
+                {
+                    "id": "callpilot-voice-coordinator",
+                    "role": "coordinator",
+                    "capabilities": [
+                        "real-time-voice-dialogue",
+                        "barge-in-interruption",
+                        "dtmf-operator-handoff",
+                        "voice-triggered-hangup",
+                    ],
+                    "endpoint": "wss://callpilot.tomyi.cn/ws/live",
+                    "protocol": "websocket-pcm-24khz",
+                },
+                {
+                    "id": "callpilot-twilio-relay",
+                    "role": "telephony-adapter",
+                    "capabilities": ["twiml-conversation-relay", "outbound-calling"],
+                    "endpoint": "https://callpilot.tomyi.cn/twiml",
+                    "relay_ws": "wss://callpilot.tomyi.cn/ws/relay",
+                    "protocol": "twilio-conversation-relay",
+                },
+                {
+                    "id": "callpilot-booking-tool",
+                    "role": "action-tool",
+                    "capabilities": ["create-booking", "list-bookings"],
+                    "endpoint": "https://callpilot.tomyi.cn/api/bookings",
+                    "protocol": "rest-json",
+                    "user_consent": "explicit-per-action",
+                },
+            ],
+            "isolation": {
+                "api_keys_server_side_only": True,
+                "private_context_shared": False,
+            },
+        }
+        return web.json_response(
+            manifest,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, OPTIONS",
+                "Cache-Control": "public, max-age=300",
+            },
+        )
+
+    app.router.add_get("/.well-known/agent.json", agent_manifest)
+    app.router.add_get("/agent.json", agent_manifest)
     app.router.add_get("/api/bookings", api_bookings_get)
     app.router.add_post("/api/bookings", api_bookings_post)
     app.router.add_get("/api/tts", api_tts)
@@ -647,7 +709,26 @@ def create_app(
     return app
 
 
+def _load_env_file(path: str) -> None:
+    """Load .env.local into os.environ (never overriding already-set vars)."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except FileNotFoundError:
+        pass
+
+
 def main() -> None:
+    _load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env.local"))
+    _load_env_file(".env.local")
     parser = argparse.ArgumentParser(description="CallPilot Twilio ConversationRelay bridge")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
