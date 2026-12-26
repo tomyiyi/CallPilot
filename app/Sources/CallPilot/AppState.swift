@@ -500,7 +500,9 @@ final class AppState: @unchecked Sendable {
     }
 
     func refreshRecordings() {
-        let recRoot = URL(fileURLWithPath: workDir).appendingPathComponent("logs/call_records")
+        let recRoot = URL(fileURLWithPath: Self.realHomePath)
+            .appendingPathComponent(".local/share/callpilot/call_records")
+        try? FileManager.default.createDirectory(at: recRoot, withIntermediateDirectories: true)
         guard let folders = try? FileManager.default.contentsOfDirectory(
             at: recRoot, includingPropertiesForKeys: [.creationDateKey], options: .skipsHiddenFiles
         ) else {

@@ -71,6 +71,15 @@ struct SetupView: View {
                     .tint(state.isMacBluetoothOn ? .orange : theme.accent)
                     .controlSize(.small)
 
+                    Button {
+                        state.testGeminiLatency()
+                    } label: {
+                        Label(state.isTestingLatency ? "测速中..." : "测速 Gemini", systemImage: "speedometer")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(state.isTestingLatency)
+
                     Button("蓝牙设置") {
                         state.openBluetoothSettings()
                     }
@@ -97,26 +106,25 @@ struct SetupView: View {
                     VStack(spacing: 16) {
                         ZStack {
                             Circle()
-                                .fill(theme.accent.opacity(0.08))
-                                .frame(width: 210, height: 210)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(red: 0.16, green: 0.14, blue: 0.13), Color(red: 0.08, green: 0.07, blue: 0.07)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 192, height: 192)
+                                .shadow(color: theme.accent.opacity(0.22), radius: 18, y: 8)
                             if let orb = Self.cachedOrb {
                                 Image(nsImage: orb)
                                     .resizable()
                                     .interpolation(.high)
                                     .aspectRatio(contentMode: .fill)
-                                    .frame(width: 176, height: 176)
+                                    .frame(width: 162, height: 162)
                                     .clipShape(Circle())
                                     .overlay(
-                                        Circle().stroke(
-                                            LinearGradient(
-                                                colors: [theme.accent.opacity(0.55), theme.callerWave.opacity(0.35)],
-                                                startPoint: .topLeading,
-                                                endPoint: .bottomTrailing
-                                            ),
-                                            lineWidth: 2
-                                        )
+                                        Circle().stroke(theme.accent.opacity(0.45), lineWidth: 1.5)
                                     )
-                                    .shadow(color: theme.accent.opacity(0.22), radius: 18, y: 8)
                             } else {
                                 Image(systemName: "waveform.circle.fill")
                                     .font(.system(size: 88))

@@ -215,12 +215,14 @@ struct DialerView: View {
                         }
                     }
                     .labelsHidden()
+                    .tint(theme.accent)
                     .onChange(of: state.config.callLanguage) { _, _ in
                         state.saveConfig()
                         applyScenarioPrompt()
                     }
                     Toggle("自动录音", isOn: $state.config.recordCalls)
                         .toggleStyle(.checkbox)
+                        .tint(theme.accent)
                         .font(.system(size: 11.5))
                 }
 

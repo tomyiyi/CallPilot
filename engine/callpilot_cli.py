@@ -490,7 +490,8 @@ async def run_live(
     await asyncio.sleep(0.3)
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    rec_dir = BASE_DIR / "logs" / "call_records" / f"{ts}_{number.lstrip('+')}"
+    rec_root = Path.home() / ".local" / "share" / "callpilot" / "call_records"
+    rec_dir = rec_root / f"{ts}_{number.lstrip('+')}"
     journal = CallJournal(rec_dir, number=number, provider="gemini_live", model=model)
     journal.log_event("dial_init", proxy=proxy_url or "direct")
     wav_in = wav_out = None
@@ -875,7 +876,8 @@ async def run_qwen_omni(
     wav_in = wav_out = None
     if record:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        rec_dir = BASE_DIR / "logs" / "call_records" / f"{ts}_{number.lstrip('+')}_qwen"
+        rec_root = Path.home() / ".local" / "share" / "callpilot" / "call_records"
+        rec_dir = rec_root / f"{ts}_{number.lstrip('+')}_qwen"
         rec_dir.mkdir(parents=True, exist_ok=True)
 
     try:
