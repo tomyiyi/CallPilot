@@ -49,10 +49,10 @@ for candidate in \
 done
 
 for candidate in \
-  "$ROOT/app/Resources/orb_native.jpg" \
-  "$ROOT/engine/orb_512.png"; do
+  "$ROOT/engine/orb_512.png" \
+  "$ROOT/app/Resources/orb_512.png"; do
   if [[ -f "$candidate" ]]; then
-    cp "$candidate" "$APP_DIR/Contents/Resources/orb_native.jpg"
+    cp "$candidate" "$APP_DIR/Contents/Resources/orb_512.png"
     break
   fi
 done

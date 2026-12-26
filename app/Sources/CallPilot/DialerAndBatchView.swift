@@ -24,7 +24,7 @@ struct DialerView: View {
     private let dtmfKeys: [[String]] = [["1","2","3"],["4","5","6"],["7","8","9"],["*","0","#"]]
 
     private static let cachedOrb: NSImage? = {
-        if let path = Bundle.main.path(forResource: "orb_native", ofType: "jpg"),
+        if let path = Bundle.main.path(forResource: "orb_512", ofType: "png"),
            let img = NSImage(contentsOfFile: path) {
             return img
         }

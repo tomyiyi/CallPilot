@@ -6,7 +6,7 @@ struct SetupView: View {
     private var theme: CallPilotThemeMode { state.config.themeMode }
 
     private static let cachedOrb: NSImage? = {
-        if let path = Bundle.main.path(forResource: "orb_native", ofType: "jpg"),
+        if let path = Bundle.main.path(forResource: "orb_512", ofType: "png"),
            let img = NSImage(contentsOfFile: path) {
             return img
         }
