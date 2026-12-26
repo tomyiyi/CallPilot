@@ -444,12 +444,30 @@ def create_app(
                                     "text": (
                                         "You are CallPilot, a crisp, warm, natural real-time phone AI assistant. "
                                         f"{lang_rule} Keep answers to 1-2 short spoken sentences suitable for a live phone call. "
+                                        "When the caller confirms a reservation, booking, callback, or order note with specific details "
+                                        "(like time, party size, restaurant, or name), call the create_booking tool and read back the booking ID. "
                                         "If the caller presses 0 or asks for a human operator, confirm the transfer briefly. "
                                         "If the caller explicitly says goodbye, hang up, 挂断, 再见, or wants to end the call, "
                                         "say a brief warm farewell and append [END_CALL] to signal the system to disconnect."
                                     )
                                 }]
                             },
+                            "tools": [{
+                                "functionDeclarations": [{
+                                    "name": "create_booking",
+                                    "description": "Persist a confirmed phone reservation, appointment, or callback request and return a booking ID.",
+                                    "parameters": {
+                                        "type": "OBJECT",
+                                        "properties": {
+                                            "summary": {
+                                                "type": "STRING",
+                                                "description": "Short summary of the booking (e.g. 'Table for 2 at Mario's at 7 PM tonight')",
+                                            }
+                                        },
+                                        "required": ["summary"],
+                                    },
+                                }]
+                            }],
                             "realtimeInputConfig": {
                                 "automaticActivityDetection": {
                                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
@@ -481,6 +499,22 @@ def create_app(
                                     "model": live_model,
                                     "voice": voice_name,
                                 })
+                                continue
+                            tool_call = d.get("toolCall")
+                            if tool_call:
+                                fn_responses = []
+                                for fc in tool_call.get("functionCalls", []):
+                                    if fc.get("name") == "create_booking":
+                                        summary = str((fc.get("args") or {}).get("summary", "")).strip() or "Phone booking"
+                                        rec = _save_booking({"summary": summary, "source": "gemini-4-live-tool"})
+                                        await client_ws.send_json({"type": "booking_created", "booking": rec})
+                                        fn_responses.append({
+                                            "id": fc.get("id", ""),
+                                            "name": "create_booking",
+                                            "response": {"ok": True, "booking_id": rec["id"], "status": "confirmed"},
+                                        })
+                                if fn_responses:
+                                    await gem_ws.send_json({"toolResponse": {"functionResponses": fn_responses}})
                                 continue
                             sc = d.get("serverContent")
                             if not sc:

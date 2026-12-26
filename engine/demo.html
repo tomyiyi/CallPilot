@@ -849,6 +849,10 @@
           curAiEl.textContent += msg.text;
           $('caption').textContent = curAiEl.textContent;
           $('transcript').scrollTop = $('transcript').scrollHeight;
+        } else if (msg.type === 'booking_created' && msg.booking) {
+          const b = msg.booking;
+          addBubble('sys', `Confirmed Booking ${b.id}: ${b.summary}`);
+          addLog('TOOL', `create_booking -> ${b.id} (${b.summary})`);
         } else if (msg.type === 'interrupted') {
           stopPlayback(); bargeIns++; $('mTurns').textContent = `${turns} / ${bargeIns}`;
           curAiEl = null;
