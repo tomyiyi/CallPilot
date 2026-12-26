@@ -336,7 +336,21 @@
       background: var(--accent-soft); color: var(--ink);
     }
     .bk-summary { font-size: 13px; line-height: 1.4; color: var(--ink); }
+    .bk-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+    .bk-tag {
+      font-size: 10px; padding: 1px 6px; border-radius: 6px;
+      border: 1px solid var(--line); color: var(--muted); background: var(--panel);
+    }
+    .bk-hook { color: var(--accent); border-color: rgba(195,69,28,0.35); }
     .bk-meta { font-size: 10px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; }
+    .wave-bars {
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+      height: 18px; margin-top: -8px; margin-bottom: 6px; opacity: 0.78;
+    }
+    .wave-bar {
+      width: 3px; height: 4px; border-radius: 99px;
+      background: #E8825B; transition: height 0.08s ease;
+    }
 
     .composer {
       display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);
@@ -435,6 +449,9 @@
               <div class="orb-glow"></div>
               <div class="orb-ring"></div>
               <img class="orb-img" src="/assets/orb.png" alt="CallPilot AI Orb" />
+            </div>
+            <div class="wave-bars" id="waveBars" aria-hidden="true">
+              <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
             </div>
 
             <div class="keypad-overlay" id="keypadOverlay"></div>
@@ -546,6 +563,8 @@
         sysInterrupted: 'Interrupted by caller barge-in.',
         sysEndCall: 'Hang-up detected — disconnecting cleanly...',
         sysEnded: 'Call ended.',
+        sysMicFallback: 'Microphone unavailable — no problem! Tap any scenario on the left or type below to test live.',
+        sysReconnect: 'Connection dropped unexpectedly. Tap Call to reconnect cleanly.',
         presets: [
           { id: 'book', title: 'Book a table', sub: '2 guests · 7 PM', text: 'Hi, please book a table for two at Mario\'s Bistro at 7 PM tonight under Tom.' },
           { id: 'clinic', title: 'Clinic appt', sub: 'Dental · Friday AM', text: 'Hi, I need to schedule a dental checkup for Friday at 10 AM under Alex.' },
@@ -592,6 +611,8 @@
         sysInterrupted: 'AI 已被你的声音实时打断。',
         sysEndCall: '检测到挂断指令，播完告别后自动断开...',
         sysEnded: '通话已结束。',
+        sysMicFallback: '未检测到麦克风权限 — 可直接点击左侧场景或下方打字无缝体验实时语音。',
+        sysReconnect: '连接意外中断，点击绿色拨号键可立即重连。',
         presets: [
           { id: 'book', title: '餐厅订位', sub: '今晚 7 点 · 两人', text: '你好，帮我预约今晚七点两个人靠窗的位置，姓名 Tom。' },
           { id: 'clinic', title: '诊所挂号', sub: '周五上午 · 洗牙', text: '你好，我想预约本周五上午十点的口腔检查，姓名 Alex。' },
@@ -825,7 +846,8 @@
         $('lblMic').textContent = I18N[uiLang].micOn;
         addLog('MIC', '16kHz PCM streaming ON');
       } catch (e) {
-        addBubble('sys', e.message);
+        addBubble('sys', I18N[uiLang].sysMicFallback);
+        addLog('MIC', 'fallback to text/presets: ' + (e.name || 'unavailable'));
       }
     }
 
@@ -896,6 +918,8 @@
           addBubble('sys', `Confirmed Booking ${b.id}: ${b.summary}`);
           addLog('TOOL', `create_booking -> ${b.id} (${b.summary})`);
           loadBookings();
+        } else if (msg.type === 'webhook_receipt' && msg.webhook) {
+          addLog('WEBHOOK', `${msg.booking_id} -> ${msg.webhook.status} (${msg.webhook.target})`);
         } else if (msg.type === 'interrupted') {
           stopPlayback(); bargeIns++; $('mTurns').textContent = `${turns} / ${bargeIns}`;
           curAiEl = null;
@@ -919,11 +943,11 @@
           addBubble('sys', msg.error); addLog('ERR', msg.error);
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         stopMic(); stopPlayback(); clearInterval(timerHandle); setCallUi(false);
         $('callTimer').textContent = I18N[uiLang].tapCall;
-        addBubble('sys', I18N[uiLang].sysEnded);
-        addLog('CLOSE', 'disconnected');
+        addBubble('sys', ev && !ev.wasClean && ev.code !== 1000 ? I18N[uiLang].sysReconnect : I18N[uiLang].sysEnded);
+        addLog('CLOSE', `disconnected (code=${ev?.code || 1000})`);
       };
     }
 
@@ -986,10 +1010,33 @@
         const sum = document.createElement('div');
         sum.className = 'bk-summary';
         sum.textContent = b.summary || '';
+        const tags = document.createElement('div');
+        tags.className = 'bk-tags';
+        const metaChips = [
+          b.intent ? `#${b.intent}` : '',
+          b.customer_name || '',
+          b.time || '',
+          b.party_size || '',
+          b.sentiment ? `tone:${b.sentiment}` : '',
+        ].filter(Boolean);
+        metaChips.forEach((txt) => {
+          const sp = document.createElement('span');
+          sp.className = 'bk-tag';
+          sp.textContent = txt;
+          tags.appendChild(sp);
+        });
+        if (b.webhook && b.webhook.status) {
+          const wh = document.createElement('span');
+          wh.className = 'bk-tag bk-hook';
+          wh.textContent = `webhook ${b.webhook.status}`;
+          tags.appendChild(wh);
+        }
         const meta = document.createElement('div');
         meta.className = 'bk-meta';
         meta.textContent = `${b.source || 'voice'} · ${(b.created_at || '').replace('T', ' ').replace('Z', ' UTC')}`;
-        card.appendChild(top); card.appendChild(sum); card.appendChild(meta);
+        card.appendChild(top); card.appendChild(sum);
+        if (tags.children.length) card.appendChild(tags);
+        card.appendChild(meta);
         pane.appendChild(card);
       });
     }
@@ -1034,6 +1081,16 @@
 
     applyLang('en');
     loadBookings();
+    // Drive subtle wave bars from live orbScale energy
+    setInterval(() => {
+      const bars = document.querySelectorAll('#waveBars .wave-bar');
+      if (!bars.length) return;
+      const energy = Math.max(0, (typeof orbScale === 'number' ? orbScale : 1) - 1);
+      bars.forEach((bar, idx) => {
+        const h = energy > 0.01 ? 4 + Math.min(14, energy * 75 * (0.6 + 0.4 * Math.sin(Date.now() / 110 + idx * 1.1))) : 4;
+        bar.style.height = `${h.toFixed(1)}px`;
+      });
+    }, 85);
   </script>
 </body>
 </html>

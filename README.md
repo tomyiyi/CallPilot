@@ -57,6 +57,12 @@ flowchart LR
 | **Discoverability** | None | **CORS `/.well-known/agent.json` (schema `0.3`)** |
 | **Languages** | Single language | **`EN` / `中文` / `粵語` (Cantonese via Qwen-Omni)** |
 
+### Live Virtual Phone Console Screenshots
+
+| English · Warm Paper (6 Commercial Scenarios + Wave Bars) | 中文 · Dark Mode (`Bookings` Live Persistence Panel) |
+| :---: | :---: |
+| ![CallPilot EN Warm Paper](docs/ui_en_paper.png) | ![CallPilot ZH Dark Bookings](docs/ui_bookings_zh.png) |
+
 ### Quick Run (Cloud Bridge / Docker / Tests)
 
 ```bash

@@ -455,14 +455,23 @@ def create_app(
                             "tools": [{
                                 "functionDeclarations": [{
                                     "name": "create_booking",
-                                    "description": "Persist a confirmed phone reservation, appointment, or callback request and return a booking ID.",
+                                    "description": "Persist a confirmed phone reservation, appointment, support ticket, or callback request as a structured record and return a booking ID.",
                                     "parameters": {
                                         "type": "OBJECT",
                                         "properties": {
                                             "summary": {
                                                 "type": "STRING",
                                                 "description": "Short summary of the booking (e.g. 'Table for 2 at Mario's at 7 PM tonight')",
-                                            }
+                                            },
+                                            "intent": {
+                                                "type": "STRING",
+                                                "description": "One of: reservation, clinic, support, tour, callback",
+                                            },
+                                            "customer_name": {"type": "STRING", "description": "Caller name if provided"},
+                                            "time": {"type": "STRING", "description": "Requested date/time if provided"},
+                                            "party_size": {"type": "STRING", "description": "Party size or quantity if provided"},
+                                            "sentiment": {"type": "STRING", "description": "Caller tone: positive, neutral, or urgent"},
+                                            "next_action": {"type": "STRING", "description": "Concise follow-up action for staff"},
                                         },
                                         "required": ["summary"],
                                     },
@@ -505,13 +514,24 @@ def create_app(
                                 fn_responses = []
                                 for fc in tool_call.get("functionCalls", []):
                                     if fc.get("name") == "create_booking":
-                                        summary = str((fc.get("args") or {}).get("summary", "")).strip() or "Phone booking"
-                                        rec = _save_booking({"summary": summary, "source": "gemini-4-live-tool"})
+                                        fargs = fc.get("args") or {}
+                                        summary = str(fargs.get("summary", "")).strip() or "Phone booking"
+                                        rec = _save_booking({
+                                            "summary": summary,
+                                            "source": "gemini-4-live-tool",
+                                            "intent": fargs.get("intent", "reservation"),
+                                            "customer_name": fargs.get("customer_name", ""),
+                                            "time": fargs.get("time", ""),
+                                            "party_size": fargs.get("party_size", ""),
+                                            "sentiment": fargs.get("sentiment", "positive"),
+                                            "next_action": fargs.get("next_action", "Confirm via SMS/email"),
+                                        })
                                         await client_ws.send_json({"type": "booking_created", "booking": rec})
+                                        await client_ws.send_json({"type": "webhook_receipt", "booking_id": rec["id"], "webhook": rec["webhook"]})
                                         fn_responses.append({
                                             "id": fc.get("id", ""),
                                             "name": "create_booking",
-                                            "response": {"ok": True, "booking_id": rec["id"], "status": "confirmed"},
+                                            "response": {"ok": True, "booking_id": rec["id"], "status": "confirmed", "webhook_status": rec["webhook"]["status"]},
                                         })
                                 if fn_responses:
                                     await gem_ws.send_json({"toolResponse": {"functionResponses": fn_responses}})
@@ -638,21 +658,50 @@ def create_app(
         except Exception:
             return []
 
+    def _dispatch_webhook_bg(payload: Dict) -> Dict:
+        hook_url = os.environ.get("CALLPILOT_WEBHOOK_URL", "").strip()
+        if not hook_url:
+            return {"status": "200 OK (simulated)", "target": "local-crm-sink"}
+        def _send() -> None:
+            try:
+                req = urllib.request.Request(
+                    hook_url,
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5):
+                    pass
+            except Exception as exc:
+                logger.warning("webhook dispatch failed: %s", exc)
+        asyncio.get_running_loop().run_in_executor(None, _send)
+        return {"status": "queued", "target": hook_url[:64]}
+
     def _save_booking(entry: Dict) -> Dict:
         os.makedirs(os.path.dirname(bookings_file), exist_ok=True)
         items = _load_bookings()
         import time as _t
+        rec_id = f"CP-{int(_t.time()) % 100000:05d}"
         rec = {
-            "id": f"CP-{int(_t.time()) % 100000:05d}",
+            "id": rec_id,
             "created_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime()),
             "summary": str(entry.get("summary", ""))[:240],
             "source": str(entry.get("source", "voice-agent"))[:40],
+            "intent": str(entry.get("intent", "reservation"))[:32],
+            "customer_name": str(entry.get("customer_name", ""))[:60],
+            "time": str(entry.get("time", ""))[:60],
+            "party_size": str(entry.get("party_size", ""))[:32],
+            "sentiment": str(entry.get("sentiment", "positive"))[:24],
+            "next_action": str(entry.get("next_action", ""))[:120],
             "status": "confirmed",
         }
+        rec["webhook"] = _dispatch_webhook_bg(rec)
         items.insert(0, rec)
         items = items[:50]
-        with open(bookings_file, "w", encoding="utf-8") as fh:
+        tmp_file = f"{bookings_file}.tmp"
+        with open(tmp_file, "w", encoding="utf-8") as fh:
             json.dump(items, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp_file, bookings_file)
         return rec
 
     async def api_bookings_get(_request: web.Request) -> web.Response:
