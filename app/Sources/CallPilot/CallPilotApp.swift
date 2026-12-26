@@ -49,7 +49,7 @@ struct MainContentView: View {
                         Text("灵犀外呼")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.primary)
-                        Text("CallPilot v2.0")
+                        Text("CallPilot v2.2")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                     }

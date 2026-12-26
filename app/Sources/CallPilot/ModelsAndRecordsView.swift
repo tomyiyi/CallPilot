@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ModelsView: View {
     @Bindable var state: AppState
+    private var theme: CallPilotThemeMode { state.config.themeMode }
 
     let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
@@ -47,8 +48,8 @@ struct ModelsView: View {
                                     .font(.system(size: 10.5, weight: .medium))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(selected ? Color.blue : Color.blue.opacity(0.1))
-                                    .foregroundStyle(selected ? .white : .blue)
+                                    .background(selected ? theme.accent : theme.accent.opacity(0.12))
+                                    .foregroundStyle(selected ? .white : theme.accent)
                                     .clipShape(Capsule())
                             }
                             Text(p.subtitle)
@@ -58,11 +59,11 @@ struct ModelsView: View {
                         }
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected ? Color.blue.opacity(0.06) : Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .background(selected ? theme.accent.opacity(0.08) : theme.cardBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14)
-                                .stroke(selected ? Color.blue : Color.black.opacity(0.07), lineWidth: selected ? 1.5 : 1)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(selected ? theme.accent : theme.line, lineWidth: selected ? 1.5 : 1)
                         )
                         .onTapGesture {
                             state.config.provider = p
@@ -214,34 +215,143 @@ struct ModelsView: View {
                     }
                 }
                 .padding(18)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.06)))
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.line, lineWidth: 1))
             }
             .padding(24)
         }
-        .background(Color(white: 0.985))
+        .background(theme.canvasBg)
     }
+}
+
+struct SharedBookingItem: Identifiable, Decodable {
+    let id: String
+    let created_at: String?
+    let summary: String
+    let source: String?
+    let intent: String?
+    let customer_name: String?
+    let time: String?
+    let party_size: String?
+    let sentiment: String?
+    let status: String?
 }
 
 struct RecordsView: View {
     @Bindable var state: AppState
+    @State private var mode: Int = 0
+    @State private var bookings: [SharedBookingItem] = []
+    private var theme: CallPilotThemeMode { state.config.themeMode }
+
+    private var bookingsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/share/callpilot/bookings.json")
+    }
+
+    private func loadSharedBookings() {
+        guard let data = try? Data(contentsOf: bookingsURL),
+              let items = try? JSONDecoder().decode([SharedBookingItem].self, from: data) else {
+            bookings = []
+            return
+        }
+        bookings = items
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("通话录音记录")
+            HStack(spacing: 14) {
+                Text(mode == 0 ? "共享预约单与工单" : "通话录音记录")
                     .font(.system(size: 22, weight: .bold))
+                Picker("", selection: $mode) {
+                    Text("预约单 (\(bookings.count))").tag(0)
+                    Text("录音 (\(state.recordings.count))").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
                 Spacer()
                 Button {
-                    state.refreshRecordings()
+                    if mode == 0 { loadSharedBookings() } else { state.refreshRecordings() }
                 } label: {
                     Label("刷新列表", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
             }
 
-            if state.recordings.isEmpty {
+            if mode == 0 {
+                if bookings.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "calendar.badge.checkmark")
+                            .font(.system(size: 36))
+                            .foregroundStyle(.secondary)
+                        Text("暂无共享预约单")
+                            .font(.system(size: 15, weight: .medium))
+                        Text("无论是中国电信真号（蓝牙 HFP）还是网页端通话确认的预约单，都会实时同步至此。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.cardBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.line, lineWidth: 1))
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(bookings) { b in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(b.id)
+                                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(theme.accent)
+                                        Text(b.status ?? "confirmed")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                            .background(theme.accent.opacity(0.12))
+                                            .foregroundStyle(theme.accent)
+                                            .clipShape(Capsule())
+                                        Spacer()
+                                        Text(b.source ?? "voice")
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                        Button("复制单号") {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.setString(b.id, forType: .string)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    }
+                                    Text(b.summary)
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                    HStack(spacing: 6) {
+                                        if let intent = b.intent, !intent.isEmpty {
+                                            tagPill("#\(intent)")
+                                        }
+                                        if let cname = b.customer_name, !cname.isEmpty {
+                                            tagPill(cname)
+                                        }
+                                        if let tm = b.time, !tm.isEmpty {
+                                            tagPill(tm)
+                                        }
+                                        if let ps = b.party_size, !ps.isEmpty {
+                                            tagPill(ps)
+                                        }
+                                        Spacer()
+                                        Text((b.created_at ?? "").replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: " UTC"))
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(14)
+                                .background(theme.cardBg)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.line, lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+            } else if state.recordings.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "waveform")
                         .font(.system(size: 36))
@@ -253,14 +363,15 @@ struct RecordsView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.line, lineWidth: 1))
             } else {
                 List(state.recordings) { rec in
                     HStack {
                         Image(systemName: state.playingURL == rec.wavURL ? "stop.circle.fill" : "play.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(theme.accent)
                             .onTapGesture { state.togglePlay(item: rec) }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(rec.title)
@@ -278,10 +389,27 @@ struct RecordsView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .scrollContentBackground(.hidden)
+                .background(theme.cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
             }
         }
         .padding(24)
-        .background(Color(white: 0.985))
+        .background(theme.canvasBg)
+        .onAppear {
+            loadSharedBookings()
+            state.refreshRecordings()
+        }
+    }
+
+    private func tagPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(theme.recessedBg)
+            .foregroundStyle(.secondary)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

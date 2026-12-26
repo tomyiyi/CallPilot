@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="CallPilot"
 APP_DISPLAY_NAME="灵犀外呼"
-APP_VERSION="2.1.0"
+APP_VERSION="2.2.0"
 BUNDLE_ID="com.callpilot.macos"
 APP_DIR="$ROOT/${APP_NAME}.app"
 INSTALL_DIR="/Applications/${APP_NAME}.app"
@@ -44,6 +44,15 @@ for candidate in \
   "$ROOT/AppIcon.icns"; do
   if [[ -f "$candidate" ]]; then
     cp "$candidate" "$APP_DIR/Contents/Resources/AppIcon.icns"
+    break
+  fi
+done
+
+for candidate in \
+  "$ROOT/app/Resources/orb_native.jpg" \
+  "$ROOT/engine/orb_512.png"; do
+  if [[ -f "$candidate" ]]; then
+    cp "$candidate" "$APP_DIR/Contents/Resources/orb_native.jpg"
     break
   fi
 done
