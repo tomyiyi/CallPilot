@@ -46,21 +46,68 @@ struct DialerView: View {
     }
 
     var body: some View {
-        HStack(spacing: 22) {
-            // LEFT COLUMN: Editorial Headline + Metrics + 2x3 Commercial Scenarios
-            leftColumn
-                .frame(width: 288)
+        VStack(spacing: 12) {
+            // Smart Pre-flight Banner (impossible to miss when Bluetooth / Tunnel isn't ready)
+            if state.isMacBluetoothOn || (!state.isTunnelAlive && state.config.provider == .geminiLive) {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if state.isMacBluetoothOn {
+                            Text("拨打前请先关闭 Mac 原生蓝牙（数据线无法替代蓝牙 HFP 语音通道）")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(.primary)
+                        }
+                        if !state.isTunnelAlive && state.config.provider == .geminiLive {
+                            Text("Gemini Live 需要 10808 代理隧道；或切至 Edge-TTS / 千问 / 豆包免代理直连")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if state.isMacBluetoothOn {
+                        Button("一键关闭蓝牙") {
+                            state.setBluetoothPower(false)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .controlSize(.small)
+                    }
+                    if !state.isTunnelAlive && state.config.provider == .geminiLive {
+                        Button("拉起隧道") {
+                            state.startTunnel()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.orange.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.40), lineWidth: 1))
+                .padding(.horizontal, 24)
+                .padding(.top, 14)
+            }
 
-            // CENTER COLUMN: Titanium iPhone Hardware Frame + Dynamic Island + Nano Banana Orb + Wave Bars
-            phoneStage
-                .frame(maxWidth: 330)
+            HStack(spacing: 22) {
+                // LEFT COLUMN: Editorial Headline + Metrics + 2x3 Commercial Scenarios
+                leftColumn
+                    .frame(width: 288)
 
-            // RIGHT COLUMN: Clean Transcript / Shared Bookings / Diagnostics Drawer
-            rightPanel
-                .frame(minWidth: 270, maxWidth: .infinity)
+                // CENTER COLUMN: Titanium iPhone Hardware Frame + Dynamic Island + Nano Banana Orb + Wave Bars
+                phoneStage
+                    .frame(maxWidth: 330)
+
+                // RIGHT COLUMN: Clean Transcript / Shared Bookings / Diagnostics Drawer
+                rightPanel
+                    .frame(minWidth: 270, maxWidth: .infinity)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 20)
+            .padding(.top, (state.isMacBluetoothOn || (!state.isTunnelAlive && state.config.provider == .geminiLive)) ? 2 : 20)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvasBg)
         .onAppear {
@@ -112,7 +159,17 @@ struct DialerView: View {
                 HStack(spacing: 14) {
                     metricBlock(val: state.liveLatencyText == "未测速" ? "0.61s" : state.liveLatencyText, lbl: "响应延迟", accent: true)
                     metricBlock(val: state.config.callLanguage.rawValue, lbl: "语言", accent: false)
-                    metricBlock(val: "\(Int(state.config.gainDb)) dB", lbl: "音频增益", accent: false)
+                    metricBlock(val: "\(state.todayCallCount) 通", lbl: "今日已拨", accent: false)
+                }
+
+                // Quick link to Google AI Studio official quota dashboard
+                HStack(spacing: 6) {
+                    Image(systemName: "gauge.with.dots.needle.33percent")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Link("查看 Gemini 官方实时额度 ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.accent)
                 }
 
                 // 2x3 Commercial Scenario Grid
