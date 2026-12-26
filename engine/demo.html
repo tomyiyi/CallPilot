@@ -312,6 +312,31 @@
     }
     pre.proto.show { display: block; }
     .transcript.hide { display: none; }
+    .bookings-pane {
+      flex: 1; overflow-y: auto; padding: 12px 0; display: none;
+      flex-direction: column; gap: 10px;
+    }
+    .bookings-pane.show { display: flex; }
+    .bk-toolbar {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; color: var(--muted);
+    }
+    .bk-toolbar button {
+      border: 1px solid var(--line); background: transparent; color: var(--ink);
+      border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer;
+    }
+    .bk-card {
+      border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+      background: var(--bg); display: flex; flex-direction: column; gap: 4px;
+    }
+    .bk-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .bk-id { font-size: 12px; font-weight: 700; font-family: ui-monospace, Menlo, monospace; color: var(--accent); }
+    .bk-badge {
+      font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--ink);
+    }
+    .bk-summary { font-size: 13px; line-height: 1.4; color: var(--ink); }
+    .bk-meta { font-size: 10px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; }
 
     .composer {
       display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);
@@ -460,6 +485,7 @@
         <span class="rc-title" id="rcTitle">Live Transcript</span>
         <div class="rc-tabs">
           <button id="tabChat" class="active" type="button">Chat</button>
+          <button id="tabBookings" type="button">Bookings</button>
           <button id="tabProto" type="button">Twilio JSON</button>
         </div>
       </div>
@@ -467,6 +493,7 @@
       <div id="transcript" class="transcript">
         <div class="bubble sys" id="emptyBubble">No active call yet.</div>
       </div>
+      <div id="bookingsPane" class="bookings-pane"></div>
       <pre id="protoLog" class="proto"></pre>
 
       <div class="composer">
@@ -474,7 +501,7 @@
         <button id="btnSend" type="button" disabled>Send</button>
       </div>
       <div class="rc-foot">
-        <span><a href="/twiml" target="_blank">/twiml</a> · <a href="/health" target="_blank">/health</a> · MIT</span>
+        <span><a href="/twiml" target="_blank">/twiml</a> · <a href="/.well-known/agent.json" target="_blank">agent.json</a> · <a href="/health" target="_blank">/health</a> · MIT</span>
         <button id="btnExport" type="button">Export JSON</button>
       </div>
     </section>
@@ -503,7 +530,12 @@
         end: 'End',
         rcTitle: 'Live Transcript',
         tabChat: 'Chat',
+        tabBookings: 'Bookings',
         tabProto: 'Twilio JSON',
+        bookingsEmpty: 'No confirmed bookings yet. Speak or tap a scenario to create one.',
+        bookingsRefresh: 'Refresh',
+        bookingsCount: (n) => `${n} saved in /api/bookings`,
+        bookingsErr: 'Failed to load bookings.',
         empty: 'No active call yet.',
         placeholder: 'Type a message or speak into mic...',
         send: 'Send',
@@ -515,8 +547,10 @@
         sysEndCall: 'Hang-up detected — disconnecting cleanly...',
         sysEnded: 'Call ended.',
         presets: [
-          { id: 'book', title: 'Book a table', sub: '2 guests · 7 PM', text: 'Hi, can you book a table for two at 7 PM tonight?' },
-          { id: 'support', title: 'Order status', sub: 'Support & escalation', text: 'Hi, I want to check the status of my recent order.' },
+          { id: 'book', title: 'Book a table', sub: '2 guests · 7 PM', text: 'Hi, please book a table for two at Mario\'s Bistro at 7 PM tonight under Tom.' },
+          { id: 'clinic', title: 'Clinic appt', sub: 'Dental · Friday AM', text: 'Hi, I need to schedule a dental checkup for Friday at 10 AM under Alex.' },
+          { id: 'support', title: 'Order support', sub: 'Track / refund', text: 'Hi, I want to check the delivery status of my recent e-commerce order #CP-902.' },
+          { id: 'tour', title: 'Property tour', sub: 'Open house slot', text: 'Hi, can you book a viewing for the 2-bedroom loft this Saturday at 2 PM under Maya?' },
           { id: 'operator', title: 'Human handoff', sub: 'DTMF 0 routing', dtmf: '0' },
           { id: 'bye', title: 'Voice hang-up', sub: 'Clean disconnect', text: 'Thanks, please hang up now. Goodbye!' },
         ],
@@ -542,7 +576,12 @@
         end: '挂断',
         rcTitle: '实时对话记录',
         tabChat: '对话',
+        tabBookings: '预约单',
         tabProto: '协议帧',
+        bookingsEmpty: '暂无已确认预约单。开口或点击左侧场景即可实时写入。',
+        bookingsRefresh: '刷新',
+        bookingsCount: (n) => `已持久化 ${n} 笔（/api/bookings）`,
+        bookingsErr: '预约单加载失败。',
         empty: '尚未开始通话。',
         placeholder: '输入文字发送，或点击手机上的麦克风说话...',
         send: '发送',
@@ -554,8 +593,10 @@
         sysEndCall: '检测到挂断指令，播完告别后自动断开...',
         sysEnded: '通话已结束。',
         presets: [
-          { id: 'book', title: '餐厅订位', sub: '今晚 7 点 · 两人', text: '你好，帮我预约今晚七点两个人靠窗的位置。' },
-          { id: 'support', title: '订单查询', sub: '客服咨询', text: '你好，我想查一下最近一笔订单的状态。' },
+          { id: 'book', title: '餐厅订位', sub: '今晚 7 点 · 两人', text: '你好，帮我预约今晚七点两个人靠窗的位置，姓名 Tom。' },
+          { id: 'clinic', title: '诊所挂号', sub: '周五上午 · 洗牙', text: '你好，我想预约本周五上午十点的口腔检查，姓名 Alex。' },
+          { id: 'support', title: '跨境售后', sub: '查件 / 退款', text: '你好，我想查询订单 #CP-902 的物流和售后进度。' },
+          { id: 'tour', title: '房产看房', sub: '周六下午 · 带看', text: '你好，帮我约周六下午两点看两居室公寓，联系人 Maya。' },
           { id: 'operator', title: '转接人工', sub: '模拟按 0', dtmf: '0' },
           { id: 'bye', title: '口头挂断', sub: '说再见自动挂', text: '好的谢谢，可以挂断了，再见！' },
         ],
@@ -653,6 +694,7 @@
       $('lblCall').textContent = (ws && ws.readyState === WebSocket.OPEN) ? t.end : t.call;
       $('rcTitle').textContent = t.rcTitle;
       $('tabChat').textContent = t.tabChat;
+      $('tabBookings').textContent = bookingsCache.length ? `${t.tabBookings} (${bookingsCache.length})` : t.tabBookings;
       $('tabProto').textContent = t.tabProto;
       $('textInput').placeholder = t.placeholder;
       $('btnSend').textContent = t.send;
@@ -853,6 +895,7 @@
           const b = msg.booking;
           addBubble('sys', `Confirmed Booking ${b.id}: ${b.summary}`);
           addLog('TOOL', `create_booking -> ${b.id} (${b.summary})`);
+          loadBookings();
         } else if (msg.type === 'interrupted') {
           stopPlayback(); bargeIns++; $('mTurns').textContent = `${turns} / ${bargeIns}`;
           curAiEl = null;
@@ -906,20 +949,83 @@
     };
     $('btnSend').onclick = () => sendText($('textInput').value, false);
     $('textInput').onkeydown = (e) => { if (e.key === 'Enter') sendText($('textInput').value, false); };
-    $('tabChat').onclick = () => {
-      $('tabChat').classList.add('active'); $('tabProto').classList.remove('active');
-      $('transcript').classList.remove('hide'); $('protoLog').classList.remove('show');
-    };
-    $('tabProto').onclick = () => {
-      $('tabProto').classList.add('active'); $('tabChat').classList.remove('active');
-      $('transcript').classList.add('hide'); $('protoLog').classList.add('show');
-    };
+    let bookingsCache = [];
+    function renderBookings() {
+      const t = I18N[uiLang];
+      const pane = $('bookingsPane');
+      pane.innerHTML = '';
+      const bar = document.createElement('div');
+      bar.className = 'bk-toolbar';
+      const cnt = document.createElement('span');
+      cnt.textContent = t.bookingsCount(bookingsCache.length);
+      const ref = document.createElement('button');
+      ref.type = 'button';
+      ref.textContent = t.bookingsRefresh;
+      ref.onclick = loadBookings;
+      bar.appendChild(cnt); bar.appendChild(ref);
+      pane.appendChild(bar);
+      if (!bookingsCache.length) {
+        const empty = document.createElement('div');
+        empty.className = 'bubble sys';
+        empty.textContent = t.bookingsEmpty;
+        pane.appendChild(empty);
+        return;
+      }
+      bookingsCache.forEach((b) => {
+        const card = document.createElement('div');
+        card.className = 'bk-card';
+        const top = document.createElement('div');
+        top.className = 'bk-top';
+        const idEl = document.createElement('span');
+        idEl.className = 'bk-id';
+        idEl.textContent = b.id || 'CP-?';
+        const badge = document.createElement('span');
+        badge.className = 'bk-badge';
+        badge.textContent = b.status || 'confirmed';
+        top.appendChild(idEl); top.appendChild(badge);
+        const sum = document.createElement('div');
+        sum.className = 'bk-summary';
+        sum.textContent = b.summary || '';
+        const meta = document.createElement('div');
+        meta.className = 'bk-meta';
+        meta.textContent = `${b.source || 'voice'} · ${(b.created_at || '').replace('T', ' ').replace('Z', ' UTC')}`;
+        card.appendChild(top); card.appendChild(sum); card.appendChild(meta);
+        pane.appendChild(card);
+      });
+    }
+
+    async function loadBookings() {
+      try {
+        const r = await fetch('/api/bookings', { cache: 'no-store' });
+        const d = await r.json();
+        bookingsCache = Array.isArray(d.bookings) ? d.bookings : [];
+        const t = I18N[uiLang];
+        $('tabBookings').textContent = bookingsCache.length ? `${t.tabBookings} (${bookingsCache.length})` : t.tabBookings;
+        renderBookings();
+      } catch (e) {
+        $('bookingsPane').innerHTML = `<div class="bubble sys">${I18N[uiLang].bookingsErr}</div>`;
+      }
+    }
+
+    function switchTab(name) {
+      $('tabChat').classList.toggle('active', name === 'chat');
+      $('tabBookings').classList.toggle('active', name === 'bookings');
+      $('tabProto').classList.toggle('active', name === 'proto');
+      $('transcript').classList.toggle('hide', name !== 'chat');
+      $('bookingsPane').classList.toggle('show', name === 'bookings');
+      $('protoLog').classList.toggle('show', name === 'proto');
+      if (name === 'bookings') loadBookings();
+    }
+
+    $('tabChat').onclick = () => switchTab('chat');
+    $('tabBookings').onclick = () => switchTab('bookings');
+    $('tabProto').onclick = () => switchTab('proto');
     $('btnExport').onclick = () => {
-      const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), lang: uiLang, turns, bargeIns, transcript: history }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), lang: uiLang, turns, bargeIns, bookings: bookingsCache, transcript: history }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `callpilot-${Date.now()}.json`; a.click();
     };
-    $('langEn').onclick = () => applyLang('en');
-    $('langZh').onclick = () => applyLang('zh');
+    $('langEn').onclick = () => { applyLang('en'); if ($('bookingsPane').classList.contains('show')) renderBookings(); };
+    $('langZh').onclick = () => { applyLang('zh'); if ($('bookingsPane').classList.contains('show')) renderBookings(); };
     $('themeToggle').onclick = () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'paper' : 'dark';
       document.documentElement.dataset.theme = next;
@@ -927,6 +1033,7 @@
     };
 
     applyLang('en');
+    loadBookings();
   </script>
 </body>
 </html>
