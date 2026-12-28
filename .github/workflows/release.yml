@@ -1,0 +1,144 @@
+name: Release CallPilot
+
+"on":
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: callpilot-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.14"
+
+      - name: Install Python test dependencies
+        run: python -m pip install "pytest>=8.4,<10" "PyYAML>=6,<7"
+
+      - name: Run CallPilot unit tests
+        run: python -m unittest discover -s tests -p 'test_callpilot_*.py'
+
+      - name: Run v3 engine tests
+        env:
+          PYTHONPATH: engine
+        run: python -m pytest -q tests/v3/
+
+      - name: Test the release kit
+        run: python -m pytest -q callpilot-release-kit/test_release_kit.py
+
+      - name: Build the universal Swift executable
+        id: swift
+        working-directory: app
+        run: |
+          arches=(--arch arm64 --arch x86_64)
+          swift build -c release -Xswiftc -warnings-as-errors "${arches[@]}" --product CallPilot
+          bin_dir=$(swift build -c release "${arches[@]}" --show-bin-path)
+          lipo "$bin_dir/CallPilot" -verify_arch arm64
+          lipo "$bin_dir/CallPilot" -verify_arch x86_64
+          echo "bin_dir=$bin_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble CallPilot.app
+        id: bundle
+        env:
+          BIN_DIR: ${{ steps.swift.outputs.bin_dir }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          app="$RUNNER_TEMP/CallPilot.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          install -m 755 "$BIN_DIR/CallPilot" "$app/Contents/MacOS/CallPilot"
+          for resource in "$BIN_DIR"/*.bundle; do
+            if [[ -d "$resource" ]]; then
+              ditto "$resource" "$app/Contents/Resources/${resource##*/}"
+            fi
+          done
+
+          info="$app/Contents/Info.plist"
+          plutil -create xml1 "$info"
+          plutil -insert CFBundleName -string CallPilot "$info"
+          plutil -insert CFBundleIdentifier -string com.callpilot.CallPilot "$info"
+          plutil -insert CFBundleExecutable -string CallPilot "$info"
+          plutil -insert CFBundlePackageType -string APPL "$info"
+          plutil -insert CFBundleShortVersionString -string "${version%%[-+]*}" "$info"
+          plutil -insert CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$info"
+          plutil -insert NSMicrophoneUsageDescription -string "CallPilot uses the microphone for calls." "$info"
+          plutil -insert NSBluetoothAlwaysUsageDescription -string "CallPilot connects to your phone for calls." "$info"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+
+      - name: Package and verify the release
+        run: |
+          bash callpilot-release-kit/build_dmg.sh \
+            --app "$RUNNER_TEMP/CallPilot.app" --version "${GITHUB_REF_NAME#v}" \
+            --out-dir "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          shasum -a 256 -c "CallPilot-$GITHUB_REF_NAME.dmg.sha256"
+          mount="$RUNNER_TEMP/verify-volume"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "CallPilot-$GITHUB_REF_NAME.dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          [[ "$(readlink "$mount/Applications")" == /Applications ]]
+          codesign --verify --strict "$mount/CallPilot.app"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: callpilot-macos
+          path: |
+            ${{ runner.temp }}/dist/CallPilot-v*.dmg
+            ${{ runner.temp }}/dist/CallPilot-v*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: macos-14
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: callpilot-macos
+          path: dist
+
+      - name: Publish assets and release notes
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="CallPilot-$GITHUB_REF_NAME.dmg"
+          checksum=$(shasum -a 256 "$image")
+          if [[ "$checksum" != "$(cat "$image.sha256")" ]]; then
+            echo "Checksum mismatch for $image" >&2
+            exit 1
+          fi
+          prerelease=false
+          if [[ ${GITHUB_REF_NAME%%+*} == *-* ]]; then prerelease=true; fi
+
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## Install on macOS
+          Download \`$image\` for Apple silicon or Intel. Open the image and drag CallPilot into Applications.
+          This build is ad hoc signed and has not been notarized by Apple.
+
+          ## Verify the download
+          Save both assets in the same folder and run \`shasum -a 256 -c $image.sha256\`.
+
+          SHA-256 \`${checksum%% *}\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$image" "$image.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "CallPilot $GITHUB_REF_NAME" \
+            --prerelease="$prerelease" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes

@@ -4,13 +4,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="CallPilot"
 APP_DISPLAY_NAME="灵犀外呼"
-APP_VERSION="2.2.0"
+APP_VERSION="4.0.0"
 BUNDLE_ID="com.callpilot.macos"
 APP_DIR="$ROOT/${APP_NAME}.app"
 INSTALL_DIR="/Applications/${APP_NAME}.app"
 
 echo "[1/5] Running Python unit tests..."
-/usr/bin/python3 -m unittest discover -s "$ROOT/tests" -v
+/usr/bin/python3 -m unittest discover -s "$ROOT/tests" -p "test_callpilot_*.py" -v
+if [[ -x "/opt/homebrew/bin/python3" ]] && [[ -d "/private/tmp/nlv/lib/python3.14/site-packages" ]]; then
+  PYTHONPATH="$ROOT/engine:/private/tmp/nlv/lib/python3.14/site-packages" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /opt/homebrew/bin/python3 -B -m pytest -p no:cacheprovider -q "$ROOT/tests/v3" --tb=short
+fi
 
 echo "[2/5] Building Swift release binary..."
 cd "$ROOT/app"
@@ -58,6 +61,7 @@ for candidate in \
 done
 
 cp -R "$ROOT/engine" "$APP_DIR/Contents/Resources/engine"
+rm -f "$APP_DIR/Contents/Resources/engine/twilio_totp.py" "$APP_DIR/Contents/Resources/engine/twilio_verify.py"
 find "$APP_DIR/Contents/Resources/engine" -name "__pycache__" -type d -exec rm -rf {} +
 
 cat > "$APP_DIR/Contents/Info.plist" <<EOF

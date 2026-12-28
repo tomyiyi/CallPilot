@@ -35,7 +35,7 @@ class TestCallPilotV21(unittest.TestCase):
         build_sh = ROOT / "scripts" / "build_app.sh"
         self.assertTrue(build_sh.is_file(), f"Missing {build_sh}")
         txt = build_sh.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION="2.2.0"', txt)
+        self.assertIn('APP_VERSION="4.0.0"', txt)
         self.assertIn("-warnings-as-errors", txt)
         self.assertIn("unittest discover", txt)
         self.assertIn("/tmp", txt)

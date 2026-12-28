@@ -1,0 +1,35 @@
+name: CallPilot CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pytest
+        run: python -m pip install --upgrade pytest
+      - name: Run legacy v2.1 unittest suite
+        run: python -m unittest discover -s tests -p "test_callpilot_*.py" -v
+      - name: Run CallPilot v3.0 engine pytest suite
+        env:
+          PYTHONPATH: engine
+        run: pytest -q tests/v3
+
+  swift-macos-build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build CallPilot SwiftUI Release Binary
+        working-directory: app
+        run: swift build -c release -Xswiftc -warnings-as-errors

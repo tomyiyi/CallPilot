@@ -13,6 +13,24 @@ struct CallPilotApp: App {
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unifiedCompact)
+
+        MenuBarExtra("灵犀外呼", systemImage: "phone.badge.waveform.fill") {
+            Text(state.isCalling ? "通话中：\(state.dialNumber)" : (state.isPhonePaired && !state.isMacBluetoothOn ? "HFP 就绪 · \(state.phoneName)" : "蓝牙待释放"))
+            Text("今日护栏：\(state.todayCallCount)/\(state.config.dailyCallLimit) 通")
+            Divider()
+            Button("打开灵犀外呼主窗口") {
+                NSApp.activate()
+            }
+            if state.isMacBluetoothOn {
+                Button("一键关闭 Mac 蓝牙") {
+                    state.setBluetoothPower(false)
+                }
+            }
+            Divider()
+            Button("退出灵犀外呼") {
+                NSApp.terminate(nil)
+            }
+        }
     }
 }
 
@@ -49,7 +67,7 @@ struct MainContentView: View {
                         Text("灵犀外呼")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.primary)
-                        Text("CallPilot v2.2")
+                        Text("CallPilot v4.0")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
@@ -154,6 +172,8 @@ struct MainContentView: View {
                     DialerView(state: state)
                 case .batch:
                     BatchView(state: state)
+                case .toolkit:
+                    ToolkitView(state: state)
                 case .models:
                     ModelsView(state: state)
                 case .records:

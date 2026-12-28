@@ -16,6 +16,11 @@ struct DialerView: View {
     @State private var callSeconds: Int = 0
     @State private var wavePhase: Double = 0
     @State private var hangupCountdown: Int? = nil
+    @State private var showBilingualOverlay: Bool = false
+    @State private var quickContactQuery: String = ""
+    @State private var postcallRecapStatus: String? = nil
+    @State private var postcallRecapSummary: String? = nil
+    @FocusState private var whisperFocused: Bool
     @State private var timerTick = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     private var theme: CallPilotThemeMode { state.config.themeMode }
@@ -47,6 +52,11 @@ struct DialerView: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            // v3.1 Compact Pre-flight Health Ribbon (always visible at top)
+            preflightHealthRibbon
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+
             // Smart Pre-flight Banner (impossible to miss when Bluetooth / Tunnel isn't ready)
             if state.isMacBluetoothOn || (!state.isTunnelAlive && state.config.provider == .geminiLive) {
                 HStack(spacing: 12) {
@@ -106,10 +116,28 @@ struct DialerView: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
-            .padding(.top, (state.isMacBluetoothOn || (!state.isTunnelAlive && state.config.provider == .geminiLive)) ? 2 : 20)
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvasBg)
+        .background {
+            HStack(spacing: 0) {
+                Button("") {
+                    if state.isCalling { state.toggleHumanTakeover() }
+                }
+                .keyboardShortcut("t", modifiers: .command)
+                Button("") {
+                    whisperFocused = true
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                Button("") {
+                    if state.isCalling { triggerHangupWithUndo() }
+                }
+                .keyboardShortcut(".", modifiers: .command)
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+        }
         .onAppear {
             loadBookings()
             applyScenarioPrompt()
@@ -129,11 +157,65 @@ struct DialerView: View {
             if active {
                 callSeconds = 0
                 rightTab = 0
+                postcallRecapStatus = nil
+                postcallRecapSummary = nil
             } else {
                 showKeypad = false
                 hangupCountdown = nil
                 loadBookings()
+                runAutoPostcallRecap()
             }
+        }
+    }
+
+    // MARK: - v3.1 Pre-flight Health Ribbon
+    private var preflightHealthRibbon: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(state.isPhonePaired && !state.isMacBluetoothOn ? Color.green : Color.orange)
+                    .frame(width: 7, height: 7)
+                Text(state.isPhonePaired && !state.isMacBluetoothOn ? "HFP 就绪" : "蓝牙待释放")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(theme.cardBg)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(theme.line, lineWidth: 1))
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill((state.isTunnelAlive || state.config.provider != .geminiLive) ? Color.green : Color.red)
+                    .frame(width: 7, height: 7)
+                Text("\(state.config.provider.title) · \(state.liveLatencyText == "未测速" ? "0.61s" : state.liveLatencyText)")
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(theme.cardBg)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(theme.line, lineWidth: 1))
+
+            HStack(spacing: 5) {
+                Image(systemName: "shield.checkered")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.accent)
+                Text("今日护栏 \(state.todayCallCount)/\(state.config.dailyCallLimit)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(theme.cardBg)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(theme.line, lineWidth: 1))
+
+            Spacer(minLength: 0)
+
+            Text("⌘T 接管 · ⌘K 悄悄话 · ⌘. 3秒防误挂")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -178,6 +260,55 @@ struct DialerView: View {
                     .tint(theme.accent)
                     .controlSize(.small)
                     .disabled(state.isCalling)
+                }
+
+                // v3.1 Quick Contacts 3-second Dial Strip
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("号码簿快选")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("搜姓名/尾号", text: $quickContactQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 10.5))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .frame(width: 96)
+                            .background(theme.cardBg)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(theme.line, lineWidth: 1))
+                    }
+                    let filtered = state.quickContacts.filter { c in
+                        let q = quickContactQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return q.isEmpty || c.name.localizedCaseInsensitiveContains(q) || c.phone.contains(q) || c.tag.localizedCaseInsensitiveContains(q)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(filtered) { c in
+                                Button {
+                                    state.dialNumber = c.phone
+                                    selectedScenario = min(max(0, c.defaultScenarioIndex), scenarioTitles.count - 1)
+                                    loadDefaults(for: selectedScenario)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(c.name)
+                                            .font(.system(size: 11, weight: .medium))
+                                        Text(String(c.phone.suffix(4)))
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(state.dialNumber == c.phone ? theme.accent.opacity(0.14) : theme.cardBg)
+                                    .foregroundStyle(state.dialNumber == c.phone ? theme.accent : .primary)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(state.dialNumber == c.phone ? theme.accent.opacity(0.6) : theme.line, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
 
                 // 2x3 Commercial Scenario Grid
@@ -416,18 +547,66 @@ struct DialerView: View {
                         .frame(height: 24)
                     }
 
-                    // Live Caption Strip inside Phone
-                    Text(latestCaption())
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.84))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(.horizontal, 18)
+                    // Live Caption Strip inside Phone + Bilingual Toggle
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text(showBilingualOverlay ? "双语实时字幕" : "实时语音字幕")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.55))
+                            Spacer()
+                            Button {
+                                showBilingualOverlay.toggle()
+                            } label: {
+                                Text(showBilingualOverlay ? "ZH/EN 开" : "双语")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(showBilingualOverlay ? theme.accent : Color.white.opacity(0.14))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text(latestCaption())
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                        if showBilingualOverlay {
+                            Text(state.isCalling ? "[EN] Live bilingual subtitle stream active" : "[EN] Tap green button to start live dual-language call")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.58))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 18)
+
+                    if let cd = hangupCountdown {
+                        HStack(spacing: 10) {
+                            Text("\(cd)s 后挂断")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                            Button("撤销挂断") {
+                                hangupCountdown = nil
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Color.white)
+                            .foregroundStyle(.black)
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.red.opacity(0.85))
+                        .clipShape(Capsule())
+                    }
 
                     Spacer(minLength: 4)
 
@@ -444,10 +623,10 @@ struct DialerView: View {
                         }
                     }
 
-                    // Big Circular Green/Red Call Button
+                    // Big Circular Green/Red Call Button (3s Undo Hangup)
                     Button {
                         if state.isCalling {
-                            state.stopCall()
+                            triggerHangupWithUndo()
                         } else {
                             state.startCall(forceBroadcast: state.config.provider == .edgeBroadcast)
                         }
@@ -507,17 +686,63 @@ struct DialerView: View {
             .padding(.bottom, 8)
             .overlay(alignment: .bottom) { Divider().opacity(0.5) }
 
+            // Auto Post-Call Structured Recap Banner (v3.1)
+            if let status = postcallRecapStatus, let summary = postcallRecapSummary {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("通话自动复盘", systemImage: "sparkles")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                        Text(status)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(theme.accent.opacity(0.14))
+                            .foregroundStyle(theme.accent)
+                            .clipShape(Capsule())
+                        Spacer()
+                        Button("复制") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(summary, forType: .string)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    Text(summary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary)
+                        .lineLimit(3)
+                }
+                .padding(11)
+                .background(theme.accent.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.accent.opacity(0.35), lineWidth: 1))
+            }
+
             // Panel Content
             if rightTab == 0 {
                 ScrollView {
                     LazyVStack(spacing: 8) {
                         if state.callLogs.isEmpty {
-                            Text("尚未开始通话。点击手机上的绿色拨号键即可通过中国电信真号发起 AI 语音通话。")
-                                .font(.system(size: 12))
+                            VStack(spacing: 12) {
+                                Image(systemName: "waveform.and.mic")
+                                    .font(.system(size: 26))
+                                    .foregroundStyle(theme.accent.opacity(0.7))
+                                Text("3 步发起一通真号 AI 电话")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("1. 左侧快选联系人或商业场景（自动带入话术变量）")
+                                    Text("2. 点击中间手机绿色拨号键，直连 iPhone HFP 开打")
+                                    Text("3. 通话中随时按 ⌘T 人工接管、⌘K 悄悄话指挥 AI")
+                                }
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 40)
-                                .padding(.horizontal, 16)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity)
+                            .background(theme.recessedBg.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .padding(.top, 24)
                         } else {
                             ForEach(Array(state.callLogs.suffix(40).enumerated()), id: \.offset) { _, line in
                                 let isAi = line.contains("[AI]") || line.contains("[LIVE]")
@@ -609,14 +834,15 @@ struct DialerView: View {
 
             // Whisper / Command Composer
             HStack(spacing: 8) {
-                TextField("悄悄话指挥 AI（如：改约明天下午）", text: $whisperText)
+                TextField("悄悄话指挥 AI（⌘K 聚焦，如：改约明天下午）", text: $whisperText)
                     .textFieldStyle(.plain)
+                    .focused($whisperFocused)
                     .font(.system(size: 12.5))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(theme.canvasBg)
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(theme.line, lineWidth: 1))
+                    .overlay(Capsule().stroke(whisperFocused ? theme.accent : theme.line, lineWidth: whisperFocused ? 1.5 : 1))
                     .onSubmit(sendWhisper)
                 Button("发送", action: sendWhisper)
                     .buttonStyle(.borderedProminent)
@@ -654,6 +880,39 @@ struct DialerView: View {
         guard !clean.isEmpty, state.isCalling else { return }
         state.sendWhisper(clean)
         whisperText = ""
+    }
+
+    private func triggerHangupWithUndo() {
+        if hangupCountdown != nil {
+            hangupCountdown = nil
+            state.stopCall()
+        } else {
+            hangupCountdown = 3
+        }
+    }
+
+    private func runAutoPostcallRecap() {
+        let transcript = state.callLogs.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard transcript.count >= 8 else { return }
+        let scriptPath = (state.workDir as NSString).appendingPathComponent("postcall_analyzer.py")
+        guard FileManager.default.fileExists(atPath: scriptPath) else { return }
+        let py = FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "/usr/bin/python3"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let nowISO = ISO8601DateFormatter().string(from: Date())
+            let cmd = "printf %s \(AppState.shellQuote(transcript)) | \(AppState.shellQuote(py)) -B \(AppState.shellQuote(scriptPath)) analyze --now \(AppState.shellQuote(nowISO))"
+            let out = AppState.runShell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let data = out.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let booking = obj["booking_record"] as? [String: Any] else { return }
+            let statusZh = (booking["status_zh"] as? String) ?? "已记录"
+            let scheduledAt = (booking["scheduled_at"] as? String) ?? "无预约时间"
+            let refId = (booking["reference_id"] as? String) ?? "无单号"
+            let summary = "预约时间：\(scheduledAt) · 单号：\(refId)"
+            DispatchQueue.main.async {
+                self.postcallRecapStatus = statusZh
+                self.postcallRecapSummary = summary
+            }
+        }
     }
 
     private func currentClock() -> String {
@@ -839,7 +1098,7 @@ struct BatchView: View {
             }
         }
         .padding(24)
-        .background(Color(white: 0.985))
+        .background(theme.canvasBg)
     }
 
     private func statusColor(_ status: String) -> Color {

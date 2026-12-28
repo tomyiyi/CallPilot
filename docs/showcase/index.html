@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CallPilot v3.1 is a local-first Bluetooth HFP phone copilot with live multimodal AI routing.">
+  <title>CallPilot v3.1 — Phone calls, with a second brain</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f3efe7;
+      --paper-deep: #e9e3d7;
+      --ink: #171614;
+      --muted: #6f6a60;
+      --line: rgba(23, 22, 20, .16);
+      --line-strong: rgba(23, 22, 20, .3);
+      --accent: #d7ff4b;
+      --accent-ink: #10130a;
+      --signal: #ff5d43;
+      --blue: #5e83ff;
+      --card: #f8f5ef;
+      --shadow: 0 24px 70px rgba(26, 23, 18, .12);
+      --radius-lg: 28px;
+      --radius-md: 16px;
+      --max: 1240px;
+      --mono: ui-monospace, SFMono-Regular, SF Mono, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    }
+    [data-theme="obsidian"] {
+      color-scheme: dark;
+      --paper: #111210;
+      --paper-deep: #1b1c19;
+      --ink: #f4f1e8;
+      --muted: #a5a196;
+      --line: rgba(244, 241, 232, .16);
+      --line-strong: rgba(244, 241, 232, .32);
+      --accent: #d7ff4b;
+      --accent-ink: #111210;
+      --signal: #ff765d;
+      --blue: #8ba4ff;
+      --card: #191a17;
+      --shadow: 0 24px 70px rgba(0, 0, 0, .32);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.45;
+      transition: background .3s ease, color .3s ease;
+    }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    a { color: inherit; text-decoration-thickness: .08em; text-underline-offset: .18em; }
+    .skip-link { position: fixed; left: 1rem; top: -5rem; z-index: 50; padding: .7rem 1rem; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+    .skip-link:focus { top: 1rem; }
+    .wrap { width: min(calc(100% - 2.5rem), var(--max)); margin-inline: auto; }
+    .site-header { display: flex; align-items: center; justify-content: space-between; min-height: 84px; border-bottom: 1px solid var(--line); }
+    .brand { display: inline-flex; gap: .7rem; align-items: center; text-decoration: none; font-weight: 800; letter-spacing: -.04em; }
+    .brand-mark { display: grid; width: 29px; height: 29px; place-items: center; border-radius: 9px; background: var(--ink); color: var(--paper); font-size: .75rem; }
+    .brand small { display: block; color: var(--muted); font-size: .66rem; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
+    .header-actions { display: flex; align-items: center; gap: 1rem; }
+    .nav { display: flex; gap: 1.1rem; font-size: .8rem; font-weight: 650; }
+    .nav a { text-decoration: none; color: var(--muted); }
+    .nav a:hover, .nav a:focus-visible { color: var(--ink); }
+    .theme-button { display: inline-flex; align-items: center; gap: .5rem; padding: .48rem .75rem; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; cursor: pointer; font-size: .74rem; font-weight: 700; }
+    .theme-dot { width: .65rem; height: .65rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(330px, .85fr); gap: 4rem; align-items: end; padding: 7.4rem 0 6.5rem; }
+    .eyebrow { display: flex; align-items: center; gap: .65rem; color: var(--muted); font-family: var(--mono); font-size: .68rem; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
+    .eyebrow::before { content: ""; width: 1.7rem; height: 1px; background: var(--signal); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { max-width: 850px; margin-bottom: 1.6rem; font-size: clamp(3.7rem, 8.7vw, 8.25rem); line-height: .88; letter-spacing: -.085em; font-weight: 760; }
+    .hero-copy { max-width: 590px; color: var(--muted); font-size: clamp(1rem, 1.4vw, 1.25rem); }
+    .hero-note { display: flex; justify-content: space-between; gap: 1rem; align-items: end; padding-bottom: .4rem; border-bottom: 1px solid var(--line-strong); }
+    .hero-note strong { display: block; font-size: 1.25rem; letter-spacing: -.04em; }
+    .hero-note span { display: block; margin-top: .25rem; color: var(--muted); font-size: .78rem; }
+    .hero-note .number { font-size: 3.4rem; line-height: .9; letter-spacing: -.08em; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 2rem; }
+    .install-drawer { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 1.25rem; }
+    .install-drawer[hidden] { display: none; }
+    body.drawer-open { overflow: hidden; }
+    .drawer-backdrop { position: absolute; inset: 0; border: 0; background: rgba(8, 9, 8, .68); cursor: pointer; }
+    .drawer-panel { position: relative; width: min(100%, 620px); padding: clamp(1.35rem, 4vw, 2.3rem); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow); }
+    .drawer-close { position: absolute; top: .9rem; right: .9rem; width: 2.3rem; height: 2.3rem; border: 1px solid var(--line); border-radius: 50%; background: transparent; cursor: pointer; font-size: 1.25rem; line-height: 1; }
+    .drawer-panel h2 { max-width: 480px; margin: .85rem 0 .7rem; font-size: clamp(2rem, 5vw, 3.6rem); }
+    .drawer-copy { max-width: 480px; margin-bottom: 1.25rem; color: var(--muted); font-size: .88rem; }
+    .command-shell { display: flex; align-items: stretch; gap: .55rem; padding: .45rem; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--paper-deep); }
+    .command-shell code { flex: 1; align-self: center; min-width: 0; padding: .45rem .55rem; overflow-wrap: anywhere; color: var(--ink); font-family: var(--mono); font-size: .68rem; line-height: 1.5; }
+    .copy-install { flex: 0 0 auto; border: 1px solid var(--ink); border-radius: 9px; background: var(--ink); color: var(--paper); cursor: pointer; font-size: .72rem; font-weight: 760; padding: .55rem .75rem; }
+    .copy-feedback { min-height: 1.2rem; margin: .65rem 0 0; color: var(--muted); font-family: var(--mono); font-size: .64rem; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; min-height: 2.7rem; padding: .7rem 1rem; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; cursor: pointer; text-decoration: none; font-size: .82rem; font-weight: 750; transition: transform .18s ease, background .18s ease, border-color .18s ease; }
+    .button:hover { transform: translateY(-2px); }
+    .button:focus-visible, button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; }
+    .button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+    .button.ghost { background: color-mix(in srgb, var(--paper) 55%, transparent); }
+    .ticker { overflow: hidden; border-block: 1px solid var(--line); }
+    .ticker-track { display: flex; width: max-content; gap: 2.5rem; padding: .8rem 0; color: var(--muted); font-family: var(--mono); font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; animation: ticker 30s linear infinite; }
+    .ticker-track b { color: var(--ink); }
+    @keyframes ticker { to { transform: translateX(-25%); } }
+    .section { padding: 7.5rem 0; }
+    .section.border-top { border-top: 1px solid var(--line); }
+    .section-head { display: grid; grid-template-columns: .7fr 1.3fr; gap: 2rem; align-items: start; margin-bottom: 3.3rem; }
+    .section-kicker { color: var(--signal); font-family: var(--mono); font-size: .68rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    h2 { max-width: 760px; margin-bottom: .9rem; font-size: clamp(2.3rem, 5vw, 5.15rem); line-height: .94; letter-spacing: -.07em; }
+    .section-intro { max-width: 590px; margin-bottom: 0; color: var(--muted); font-size: 1.02rem; }
+    .dialer-layout { display: grid; grid-template-columns: minmax(300px, .78fr) minmax(0, 1.22fr); gap: 2.5rem; align-items: center; }
+    .phone-figure { position: relative; min-height: 660px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-lg); background: radial-gradient(circle at 48% 36%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 42%), var(--paper-deep); overflow: hidden; }
+    .phone-figure::after { content: "HFP  ·  BLE  ·  LOCAL"; position: absolute; bottom: 1.3rem; color: var(--muted); font-family: var(--mono); font-size: .6rem; letter-spacing: .13em; }
+    .iphone { width: min(274px, 75%); padding: 9px; border: 2px solid #88877f; border-radius: 43px; background: linear-gradient(130deg, #e9e5dc, #7f817e 35%, #dad6cd 67%, #676967); box-shadow: 20px 28px 55px rgba(0,0,0,.25), inset 0 0 0 2px rgba(255,255,255,.25); transform: rotate(-4deg); }
+    .iphone-screen { position: relative; min-height: 566px; padding: 1rem .9rem; border-radius: 35px; background: #0e0f10; color: #fff; overflow: hidden; }
+    .dynamic-island { width: 88px; height: 24px; margin: -.3rem auto 1rem; border-radius: 999px; background: #050506; }
+    .screen-top { display: flex; justify-content: space-between; color: #b8b8b8; font-size: .62rem; }
+    .screen-contact { margin-top: 2rem; text-align: center; }
+    .avatar { display: grid; width: 56px; height: 56px; margin: 0 auto .65rem; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #b9f2a9, #4f8a76); color: #11221b; font-weight: 800; font-size: 1.35rem; }
+    .screen-contact strong { display: block; font-size: 1.15rem; }
+    .screen-contact span { color: #9c9e9c; font-size: .7rem; }
+    .call-pill { display: inline-flex; align-items: center; gap: .35rem; margin-top: .55rem; padding: .24rem .55rem; border-radius: 999px; background: rgba(215,255,75,.15); color: #d7ff4b; font-size: .61rem; }
+    .call-pill i { width: 6px; height: 6px; border-radius: 50%; background: #d7ff4b; animation: pulse 1.4s infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .subtitle-pane { min-height: 91px; margin: 1.1rem .25rem .8rem; padding: .8rem .7rem; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: rgba(255,255,255,.05); font-size: .67rem; }
+    .subtitle-pane .zh { display: block; margin-top: .5rem; color: #d7ff4b; }
+    .subtitle-pane[hidden] { display: none; }
+    .phone-actions { display: flex; justify-content: center; gap: .7rem; margin-top: 1rem; }
+    .phone-actions button { width: 43px; height: 43px; border: 0; border-radius: 50%; background: #252627; color: #fff; cursor: pointer; }
+    .phone-actions .hangup { background: #ff5d43; font-size: 1.15rem; }
+    .screen-footer { display: flex; justify-content: space-between; margin-top: 1.2rem; color: #868786; font-family: var(--mono); font-size: .58rem; }
+    .dialer-controls { display: grid; gap: 1rem; }
+    .control-card { padding: 1.35rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); }
+    .control-card h3 { margin-bottom: .8rem; font-size: 1rem; letter-spacing: -.03em; }
+    .scenario-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+    .scenario-button { padding: .75rem .6rem; border: 1px solid var(--line); border-radius: 11px; background: transparent; cursor: pointer; text-align: left; font-size: .72rem; font-weight: 720; }
+    .scenario-button small { display: block; margin-top: .22rem; color: var(--muted); font-size: .62rem; font-weight: 500; }
+    .scenario-button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+    .scenario-button[aria-pressed="true"] small { color: color-mix(in srgb, var(--paper) 68%, transparent); }
+    .scenario-script { min-height: 3.8em; margin: .85rem 0 0; color: var(--muted); font-size: .8rem; }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .72rem 0; border-top: 1px solid var(--line); }
+    .toggle-row:first-of-type { border-top: 0; }
+    .toggle-copy strong { display: block; font-size: .8rem; }
+    .toggle-copy span { color: var(--muted); font-size: .68rem; }
+    .switch { position: relative; display: inline-flex; flex: 0 0 auto; width: 44px; height: 25px; }
+    .switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .switch-track { width: 44px; height: 25px; padding: 3px; border-radius: 99px; background: var(--paper-deep); border: 1px solid var(--line-strong); transition: background .2s ease; }
+    .switch-track::before { content: ""; display: block; width: 17px; height: 17px; border-radius: 50%; background: var(--muted); transition: transform .2s ease, background .2s ease; }
+    .switch input:checked + .switch-track { background: var(--ink); }
+    .switch input:checked + .switch-track::before { transform: translateX(18px); background: var(--accent); }
+    .live-status { display: flex; align-items: center; gap: .45rem; margin-top: .85rem; color: var(--muted); font-family: var(--mono); font-size: .64rem; }
+    .live-status .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
+    .live-status .status-dot.active { background: #57d68a; }
+    .undo-box { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 44px; margin-top: .6rem; padding: .6rem .75rem; border-radius: 10px; background: color-mix(in srgb, var(--signal) 12%, transparent); }
+    .undo-box[hidden] { display: none; }
+    .undo-box span { color: var(--muted); font-size: .72rem; }
+    .undo-box button { padding: .38rem .65rem; border: 1px solid var(--line-strong); border-radius: 7px; background: transparent; cursor: pointer; font-size: .7rem; font-weight: 750; }
+    .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; margin-top: .9rem; }
+    .keypad button { padding: .57rem 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: pointer; font-family: var(--mono); font-size: .74rem; }
+    .provider-wrap { display: grid; grid-template-columns: 1.2fr .8fr; gap: 1.4rem; }
+    .provider-board { display: grid; gap: .65rem; }
+    .provider-row { display: grid; grid-template-columns: 1.25fr .7fr .75fr; gap: .5rem; align-items: center; min-height: 70px; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+    .provider-name { display: flex; align-items: center; gap: .55rem; font-weight: 780; font-size: .85rem; }
+    .provider-logo { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 7px; background: var(--ink); color: var(--paper); font-family: var(--mono); font-size: .58rem; }
+    .provider-row small { display: block; color: var(--muted); font-size: .63rem; }
+    .latency { font-family: var(--mono); font-size: .85rem; font-weight: 760; }
+    .provider-state { justify-self: end; padding: .28rem .48rem; border-radius: 999px; background: var(--paper-deep); color: var(--muted); font-family: var(--mono); font-size: .59rem; }
+    .provider-row[data-state="active"] .provider-state { background: color-mix(in srgb, #57d68a 18%, transparent); color: #2c9a5c; }
+    .provider-row[data-state="fallback"] .provider-state { background: color-mix(in srgb, var(--signal) 17%, transparent); color: var(--signal); }
+    .provider-row[data-state="testing"] .provider-state { background: color-mix(in srgb, var(--blue) 17%, transparent); color: var(--blue); }
+    .provider-summary { min-height: 100%; padding: 1.4rem; border-radius: var(--radius-md); background: var(--ink); color: var(--paper); }
+    .provider-summary .eyebrow { color: color-mix(in srgb, var(--paper) 65%, transparent); }
+    .provider-summary h3 { max-width: 290px; margin: 1.3rem 0 1rem; font-size: clamp(1.8rem, 3vw, 3rem); line-height: .96; letter-spacing: -.07em; }
+    .provider-summary p { color: color-mix(in srgb, var(--paper) 66%, transparent); font-size: .82rem; }
+    .provider-summary .button { border-color: color-mix(in srgb, var(--paper) 35%, transparent); color: var(--paper); }
+    .provider-feed { min-height: 80px; margin-top: 1.5rem; padding-top: .9rem; border-top: 1px solid color-mix(in srgb, var(--paper) 18%, transparent); color: color-mix(in srgb, var(--paper) 72%, transparent); font-family: var(--mono); font-size: .62rem; line-height: 1.7; }
+    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: .8rem; }
+    .engine-card { position: relative; grid-column: span 3; min-height: 185px; padding: 1.2rem; border: 1px solid var(--line); border-radius: 17px; background: var(--card); overflow: hidden; }
+    .engine-card:nth-child(1), .engine-card:nth-child(6) { grid-column: span 6; }
+    .engine-card::before { content: attr(data-index); position: absolute; right: .8rem; top: .65rem; color: var(--line-strong); font-family: var(--mono); font-size: .6rem; }
+    .engine-icon { display: grid; width: 35px; height: 35px; margin-bottom: 1.5rem; place-items: center; border-radius: 10px; background: var(--paper-deep); font-family: var(--mono); font-size: .72rem; font-weight: 800; }
+    .engine-card h3 { margin-bottom: .3rem; font-size: .95rem; letter-spacing: -.03em; }
+    .engine-card p { max-width: 210px; margin-bottom: 0; color: var(--muted); font-size: .7rem; }
+    .engine-card em { position: absolute; right: 1rem; bottom: 1rem; color: var(--signal); font-family: var(--mono); font-size: .57rem; font-style: normal; letter-spacing: .08em; text-transform: uppercase; }
+    .quote-band { display: grid; grid-template-columns: 1fr .75fr; gap: 3rem; align-items: end; padding: 3rem; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); }
+    .quote-band blockquote { max-width: 720px; margin: 0; font-size: clamp(1.8rem, 4vw, 4rem); line-height: .95; letter-spacing: -.07em; }
+    .quote-band cite { justify-self: end; max-width: 210px; font-size: .76rem; font-style: normal; line-height: 1.5; }
+    footer { padding: 2rem 0 3rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .72rem; }
+    .footer-line { display: flex; justify-content: space-between; gap: 1rem; }
+    .mono { font-family: var(--mono); }
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; gap: 2.5rem; padding: 5.2rem 0 4.5rem; }
+      .hero-note { max-width: 560px; }
+      .section { padding: 5.5rem 0; }
+      .section-head, .dialer-layout, .provider-wrap, .quote-band { grid-template-columns: 1fr; }
+      .phone-figure { min-height: 620px; }
+      .quote-band cite { justify-self: start; }
+      .engine-card, .engine-card:nth-child(1), .engine-card:nth-child(6) { grid-column: span 6; }
+    }
+    @media (max-width: 620px) {
+      .wrap { width: min(calc(100% - 1.4rem), var(--max)); }
+      .site-header { min-height: 70px; }
+      .nav { display: none; }
+      .hero { padding-top: 4rem; }
+      h1 { font-size: clamp(3.4rem, 17vw, 5.3rem); }
+      .hero-note .number { font-size: 2.6rem; }
+      .section { padding: 4.5rem 0; }
+      .section-head { margin-bottom: 2.2rem; }
+      h2 { font-size: clamp(2.4rem, 12vw, 4rem); }
+      .phone-figure { min-height: 560px; }
+      .iphone { width: 245px; }
+      .iphone-screen { min-height: 505px; }
+      .scenario-list { grid-template-columns: 1fr; }
+      .provider-row { grid-template-columns: 1fr .7fr; }
+      .provider-state { grid-column: 1 / -1; justify-self: start; }
+      .engine-card, .engine-card:nth-child(1), .engine-card:nth-child(6) { grid-column: span 12; min-height: 155px; }
+      .quote-band { padding: 1.5rem; }
+      .footer-line { flex-direction: column; }
+    }
+    @media (max-width: 390px) {
+      .wrap { width: min(calc(100% - 1rem), var(--max)); }
+      .site-header { min-height: 64px; }
+      .brand small { display: none; }
+      .theme-button { padding-inline: .6rem; }
+      .theme-button .theme-dot { display: none; }
+      .hero { padding-top: 3.2rem; padding-bottom: 3.5rem; }
+      .hero h1 { font-size: clamp(3rem, 16vw, 4.15rem); }
+      .cta-row .button { width: 100%; }
+      .phone-figure { min-height: 520px; }
+      .iphone { width: 224px; }
+      .iphone-screen { min-height: 468px; }
+      .command-shell { display: grid; }
+      .copy-install { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header wrap" aria-label="Main navigation">
+    <a class="brand" href="#top" aria-label="CallPilot home">
+      <span class="brand-mark" aria-hidden="true">CP</span>
+      <span>CallPilot <small>v3.1 / open source</small></span>
+    </a>
+    <div class="header-actions">
+      <nav class="nav" aria-label="Page sections">
+        <a href="#simulator">Simulator</a>
+        <a href="#routing">Routing</a>
+        <a href="#architecture">Architecture</a>
+      </nav>
+      <button id="theme-toggle" class="theme-button" type="button" aria-label="Switch to Obsidian Dark theme" aria-pressed="false">
+        <span class="theme-dot" aria-hidden="true"></span><span id="theme-label">Obsidian Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero wrap" aria-labelledby="hero-title">
+      <div>
+        <p class="eyebrow">macOS Bluetooth HFP · live AI copilot</p>
+        <h1 id="hero-title">A second brain for every call.</h1>
+        <p class="hero-copy">CallPilot v3.1 keeps your voice where it belongs and brings the useful parts of AI into the conversation. Capture, translate, route and act in real time, with one local-first control plane.</p>
+        <div class="cta-row">
+          <a class="button primary" href="#simulator">Try the live simulator <span aria-hidden="true">↗</span></a>
+          <a class="button ghost" href="#architecture">See the 10-engine stack</a>
+          <button id="install-trigger" class="button ghost" type="button" aria-haspopup="dialog" aria-controls="install-drawer" aria-expanded="false">Install locally / 本地安装</button>
+        </div>
+      </div>
+      <div class="hero-note" aria-label="CallPilot performance note">
+        <div><strong>31 ms</strong><span>median audio handoff<br>平均音频交接</span></div>
+        <div class="number" aria-hidden="true">3.1</div>
+      </div>
+    </section>
+
+    <aside id="install-drawer" class="install-drawer" role="dialog" aria-modal="true" aria-labelledby="install-title" data-overlay hidden>
+      <button class="drawer-backdrop" id="drawer-backdrop" type="button" aria-label="Close install drawer" tabindex="-1"></button>
+      <div class="drawer-panel">
+        <button class="drawer-close" id="install-close" type="button" aria-label="Close install drawer" aria-keyshortcuts="Escape">×</button>
+        <p class="eyebrow">local install / 本地安装</p>
+        <h2 id="install-title">Bring CallPilot to your Mac.</h2>
+        <p class="drawer-copy">Clone the open-source project and run the build script. The command stays visible so you can inspect it before copying.</p>
+        <div class="command-shell">
+          <code id="install-command">git clone git@github.com:callpilot/callpilot.git &amp;&amp; bash scripts/build_app.sh</code>
+          <button id="copy-install" class="copy-install" type="button" aria-label="Copy install command" data-copy-command="git clone git@github.com:callpilot/callpilot.git && bash scripts/build_app.sh">Copy</button>
+        </div>
+        <p id="copy-feedback" class="copy-feedback" aria-live="polite">Copy once, paste into Terminal.</p>
+      </div>
+    </aside>
+
+    <div class="ticker" aria-label="CallPilot capabilities">
+      <div class="ticker-track"><b>HFP native</b><span>⌁</span><b>Gemini Live</b><span>⌁</span><b>Qwen-Omni</b><span>⌁</span><b>Doubao Real-time</b><span>⌁</span><b>English ⇄ 中文</b><span>⌁</span><b>HFP native</b><span>⌁</span><b>Gemini Live</b><span>⌁</span><b>Qwen-Omni</b><span>⌁</span><b>Doubao Real-time</b></div>
+    </div>
+
+    <section id="simulator" class="section wrap" aria-labelledby="simulator-title">
+      <div class="section-head">
+        <div class="section-kicker">01 / feel the handoff</div>
+        <div><h2 id="simulator-title">Your iPhone, with a quiet co-pilot.</h2><p class="section-intro">Run a call in the Titanium iPhone simulator. Change the context, let CallPilot take the conversational lead, or undo a hangup within three seconds. The state machine is the same one that runs in the desktop app.</p></div>
+      </div>
+      <div class="dialer-layout">
+        <div class="phone-figure" id="dialer-simulator" aria-label="Interactive Titanium iPhone dialer simulator">
+          <div class="iphone">
+            <div class="iphone-screen">
+              <div class="dynamic-island" aria-hidden="true"></div>
+              <div class="screen-top"><span>9:41</span><span>◉ ◒ ▰</span></div>
+              <div class="screen-contact">
+                <div class="avatar" id="scenario-avatar" aria-hidden="true">MC</div>
+                <strong id="scenario-person">Maya Chen</strong>
+                <span id="scenario-company">Northstar Studio</span>
+                <div class="call-pill"><i aria-hidden="true"></i><span id="call-state">CallPilot listening</span></div>
+              </div>
+              <div id="subtitle-pane" class="subtitle-pane" aria-live="polite">
+                <span id="subtitle-en">“I can summarize the next steps when we wrap.”</span>
+                <span id="subtitle-zh" class="zh">“结束时我可以总结下一步。”</span>
+              </div>
+              <div class="phone-actions">
+                <button id="mute-button" type="button" aria-label="Mute microphone" aria-pressed="false">⌁</button>
+                <button id="hangup-button" class="hangup" type="button" aria-label="Hang up call">×</button>
+                <button id="speaker-button" type="button" aria-label="Toggle speaker" aria-pressed="false">⌁</button>
+              </div>
+              <div class="screen-footer"><span>HFP / 48 kHz</span><span id="call-timer">00:31</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="dialer-controls">
+          <div class="control-card">
+            <h3>Try a call context / 选择场景</h3>
+            <div class="scenario-list" role="group" aria-label="Call scenarios">
+              <button class="scenario-button" type="button" data-scenario="investor" aria-pressed="true">Investor sync<small>投资人同步</small></button>
+              <button class="scenario-button" type="button" data-scenario="clinic" aria-pressed="false">Clinic callback<small>诊所回电</small></button>
+              <button class="scenario-button" type="button" data-scenario="family" aria-pressed="false">Family check-in<small>家人问候</small></button>
+            </div>
+            <p id="scenario-script" class="scenario-script" aria-live="polite">“Let’s lock the launch date and owners.”<br>“我们确定上线日期和负责人吧。”</p>
+          </div>
+          <div class="control-card">
+            <h3>Conversation controls / 对话控制</h3>
+            <div class="toggle-row">
+              <div class="toggle-copy"><strong>Cmd+T takeover</strong><span>Let the copilot answer in your voice / 允许代答</span></div>
+              <label class="switch" aria-label="Toggle Cmd+T takeover"><input id="takeover-toggle" type="checkbox"><span class="switch-track" aria-hidden="true"></span></label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-copy"><strong>Live bilingual subtitles</strong><span>English ⇄ 中文, on-device buffer</span></div>
+              <label class="switch" aria-label="Toggle live bilingual subtitles"><input id="subtitle-toggle" type="checkbox" checked><span class="switch-track" aria-hidden="true"></span></label>
+            </div>
+            <div class="live-status"><span id="status-dot" class="status-dot active" aria-hidden="true"></span><span id="takeover-status">Listening locally · Cmd+T ready</span></div>
+            <div id="undo-box" class="undo-box" hidden><span id="undo-countdown">Call ended · undo in 3s</span><button id="undo-hangup" type="button">Undo hangup</button></div>
+          </div>
+          <div class="control-card">
+            <h3>DTMF test / 按键测试</h3>
+            <div class="keypad" role="group" aria-label="Dial pad">
+              <button type="button" data-digit="1" aria-label="Dial 1">1</button><button type="button" data-digit="2" aria-label="Dial 2">2</button><button type="button" data-digit="3" aria-label="Dial 3">3</button>
+              <button type="button" data-digit="4" aria-label="Dial 4">4</button><button type="button" data-digit="5" aria-label="Dial 5">5</button><button type="button" data-digit="6" aria-label="Dial 6">6</button>
+              <button type="button" data-digit="7" aria-label="Dial 7">7</button><button type="button" data-digit="8" aria-label="Dial 8">8</button><button type="button" data-digit="9" aria-label="Dial 9">9</button>
+            </div>
+            <p id="dialer-display" class="mono" aria-live="polite" style="margin: .65rem 0 0; color: var(--muted); font-size: .7rem;">DTMF buffer · —</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="routing" class="section border-top wrap" aria-labelledby="routing-title">
+      <div class="section-head">
+        <div class="section-kicker">02 / route around latency</div>
+        <div><h2 id="routing-title">Five providers. One calm call.</h2><p class="section-intro">The router measures the first useful token, not a marketing ping. If a provider stalls, the next healthy path picks up the same turn with its context intact.</p></div>
+      </div>
+      <div id="provider-demo" class="provider-wrap" aria-label="AI provider latency and failover demo">
+        <div class="provider-board" role="list" aria-label="Provider latency list">
+          <div class="provider-row" role="listitem" data-provider="gemini" data-state="active"><div class="provider-name"><span class="provider-logo">G</span><span>Gemini Live<small>Google · multimodal</small></span></div><span class="latency" data-latency="gemini">182 ms</span><span class="provider-state">active path</span></div>
+          <div class="provider-row" role="listitem" data-provider="qwen" data-state="ready"><div class="provider-name"><span class="provider-logo">Q</span><span>Qwen-Omni<small>Alibaba · bilingual</small></span></div><span class="latency" data-latency="qwen">208 ms</span><span class="provider-state">warm standby</span></div>
+          <div class="provider-row" role="listitem" data-provider="doubao" data-state="ready"><div class="provider-name"><span class="provider-logo">D</span><span>Doubao RT<small>ByteDance · realtime</small></span></div><span class="latency" data-latency="doubao">226 ms</span><span class="provider-state">warm standby</span></div>
+          <div class="provider-row" role="listitem" data-provider="openai" data-state="ready"><div class="provider-name"><span class="provider-logo">O</span><span>OpenAI Realtime<small>OpenAI · tool use</small></span></div><span class="latency" data-latency="openai">241 ms</span><span class="provider-state">warm standby</span></div>
+          <div class="provider-row" role="listitem" data-provider="local" data-state="ready"><div class="provider-name"><span class="provider-logo">L</span><span>Local fallback<small>Apple Silicon · private</small></span></div><span class="latency" data-latency="local">319 ms</span><span class="provider-state">cold fallback</span></div>
+        </div>
+        <aside class="provider-summary">
+          <p class="eyebrow">router / live trace</p>
+          <h3>One policy. Five exits.</h3>
+          <p>Press the button to simulate a Gemini timeout. CallPilot keeps the transcript, marks the handoff and promotes Qwen-Omni in one turn.</p>
+          <button id="provider-run" class="button" type="button">Simulate failover <span aria-hidden="true">↗</span></button>
+          <button id="provider-reset" class="button" type="button" style="margin-left: .35rem;">Reset</button>
+          <div id="provider-feed" class="provider-feed" aria-live="polite">ready · policy=lowest-first · context=preserved</div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="architecture" class="section border-top wrap" aria-labelledby="architecture-title">
+      <div class="section-head">
+        <div class="section-kicker">03 / inspect the system</div>
+        <div><h2 id="architecture-title">Ten small engines, one human signal.</h2><p class="section-intro">Every engine has a narrow job and an observable boundary. Swap a provider, keep the audio arbiter. Change a subtitle model, keep the call state.</p></div>
+      </div>
+      <div class="bento" id="architecture-grid" aria-label="CallPilot ten-engine architecture">
+        <article class="engine-card" data-engine="hfp-bridge" data-index="01"><div class="engine-icon">HFP</div><h3>Bluetooth HFP bridge</h3><p>Negotiates the macOS audio route without stealing your output.</p><em>transport</em></article>
+        <article class="engine-card" data-engine="audio-arbiter" data-index="02"><div class="engine-icon">A↔</div><h3>Audio arbiter</h3><p>Mixes mic, call and AI channels with deterministic priority.</p><em>signal</em></article>
+        <article class="engine-card" data-engine="provider-router" data-index="03"><div class="engine-icon">↯</div><h3>Provider router</h3><p>Scores first-token latency and fails over with context.</p><em>routing</em></article>
+        <article class="engine-card" data-engine="live-transcriber" data-index="04"><div class="engine-icon">Aa</div><h3>Live transcriber</h3><p>Turns the call into timestamped, speaker-aware turns.</p><em>language</em></article>
+        <article class="engine-card" data-engine="bilingual-subtitles" data-index="05"><div class="engine-icon">中</div><h3>Bilingual subtitles</h3><p>Keeps English and 中文 aligned in the same visual buffer.</p><em>language</em></article>
+        <article class="engine-card" data-engine="safety-guard" data-index="06"><div class="engine-icon">∎</div><h3>Safety guard</h3><p>Checks consent, confidence and risky actions before speaking.</p><em>trust</em></article>
+        <article class="engine-card" data-engine="takeover" data-index="07"><div class="engine-icon">⌘T</div><h3>Cmd+T takeover</h3><p>Lets you hand over a single turn, then returns control.</p><em>control</em></article>
+        <article class="engine-card" data-engine="inbound-screener" data-index="08"><div class="engine-icon">↘</div><h3>Inbound screener</h3><p>Labels unknown callers before the first hello.</p><em>context</em></article>
+        <article class="engine-card" data-engine="postcall-analyzer" data-index="09"><div class="engine-icon">⌁</div><h3>Post-call analyzer</h3><p>Extracts decisions, tasks and a clean recap locally.</p><em>memory</em></article>
+        <article class="engine-card" data-engine="open-runtime" data-index="10"><div class="engine-icon">◇</div><h3>Open runtime</h3><p>Plain files, clear events and no vendor lock-in at the edge.</p><em>open source</em></article>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-label="CallPilot closing statement">
+      <div class="quote-band"><blockquote>“The best copilot is the one that knows when to be quiet.”</blockquote><cite>CallPilot v3.1<br>macOS · Apple Silicon<br><span lang="zh-CN">保持人的声音，增加机器的记忆。</span></cite></div>
+    </section>
+  </main>
+
+  <footer class="wrap"><div class="footer-line"><span>CallPilot is an open-source product concept for macOS.</span><span class="mono">v3.1 · HFP / LIVE / LOCAL</span></div></footer>
+
+  <script>
+    (() => {
+      'use strict';
+      const root = document.documentElement;
+      const themeButton = document.getElementById('theme-toggle');
+      const themeLabel = document.getElementById('theme-label');
+      const applyTheme = (theme) => {
+        const dark = theme === 'obsidian';
+        root.dataset.theme = dark ? 'obsidian' : 'paper';
+        themeButton.setAttribute('aria-pressed', String(dark));
+        themeButton.setAttribute('aria-label', dark ? 'Switch to Swiss Warm Paper theme' : 'Switch to Obsidian Dark theme');
+        themeLabel.textContent = dark ? 'Swiss Warm Paper' : 'Obsidian Dark';
+        try { window.localStorage.setItem('callpilot-theme', root.dataset.theme); } catch (_) { /* storage can be unavailable in a static preview */ }
+      };
+      let savedTheme = 'paper';
+      try { savedTheme = window.localStorage.getItem('callpilot-theme') || 'paper'; } catch (_) { savedTheme = 'paper'; }
+      applyTheme(savedTheme === 'obsidian' ? 'obsidian' : 'paper');
+      themeButton.addEventListener('click', () => applyTheme(root.dataset.theme === 'paper' ? 'obsidian' : 'paper'));
+
+      const installDrawer = document.getElementById('install-drawer');
+      const installTrigger = document.getElementById('install-trigger');
+      const installClose = document.getElementById('install-close');
+      const drawerBackdrop = document.getElementById('drawer-backdrop');
+      const copyInstall = document.getElementById('copy-install');
+      const installCommand = document.getElementById('install-command');
+      const copyFeedback = document.getElementById('copy-feedback');
+      let copyFeedbackTimer = null;
+      const closeInstallDrawer = () => {
+        installDrawer.hidden = true;
+        installTrigger.setAttribute('aria-expanded', 'false');
+        document.body.classList.remove('drawer-open');
+        installTrigger.focus();
+      };
+      const openInstallDrawer = () => {
+        installDrawer.hidden = false;
+        installTrigger.setAttribute('aria-expanded', 'true');
+        document.body.classList.add('drawer-open');
+        installClose.focus();
+      };
+      installTrigger.addEventListener('click', openInstallDrawer);
+      installClose.addEventListener('click', closeInstallDrawer);
+      drawerBackdrop.addEventListener('click', closeInstallDrawer);
+      const showCopyFeedback = (message) => {
+        copyFeedback.textContent = message;
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = window.setTimeout(() => { copyFeedback.textContent = 'Copy once, paste into Terminal.'; }, 2200);
+      };
+      const copyCommand = async () => {
+        const command = copyInstall.dataset.copyCommand || installCommand.textContent.trim();
+        let copied = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(command);
+            copied = true;
+          }
+        } catch (_) { copied = false; }
+        if (!copied) {
+          const temporaryInput = document.createElement('textarea');
+          temporaryInput.value = command;
+          temporaryInput.setAttribute('readonly', '');
+          temporaryInput.style.position = 'fixed';
+          temporaryInput.style.opacity = '0';
+          document.body.appendChild(temporaryInput);
+          temporaryInput.select();
+          try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+          temporaryInput.remove();
+        }
+        if (copied) {
+          copyInstall.textContent = '已复制';
+          copyInstall.setAttribute('aria-label', '已复制安装命令');
+          showCopyFeedback('已复制 · ready to paste');
+        } else {
+          showCopyFeedback('复制失败 · please copy the command manually');
+        }
+      };
+      copyInstall.addEventListener('click', copyCommand);
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && installDrawer && !installDrawer.hidden) closeInstallDrawer();
+      });
+
+      const scenarioData = {
+        investor: { initials: 'MC', person: 'Maya Chen', company: 'Northstar Studio', script: '“Let’s lock the launch date and owners.”<br>“我们确定上线日期和负责人吧。”' },
+        clinic: { initials: 'DR', person: 'Dr. Rivera', company: 'Harbor Clinic', script: '“Your appointment is confirmed for Thursday.”<br>“您的预约已确认在周四。”' },
+        family: { initials: 'JL', person: 'Jun Liu', company: 'Family / 家人', script: '“I’m five minutes away. Save me a dumpling.”<br>“我五分钟后到，帮我留个饺子。”' }
+      };
+      const avatar = document.getElementById('scenario-avatar');
+      const person = document.getElementById('scenario-person');
+      const company = document.getElementById('scenario-company');
+      const script = document.getElementById('scenario-script');
+      document.querySelectorAll('[data-scenario]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const data = scenarioData[button.dataset.scenario];
+          if (!data) return;
+          document.querySelectorAll('[data-scenario]').forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
+          avatar.textContent = data.initials;
+          person.textContent = data.person;
+          company.textContent = data.company;
+          script.innerHTML = data.script;
+        });
+      });
+
+      const takeover = document.getElementById('takeover-toggle');
+      const takeoverStatus = document.getElementById('takeover-status');
+      const statusDot = document.getElementById('status-dot');
+      takeover.addEventListener('change', () => {
+        takeoverStatus.textContent = takeover.checked ? 'Takeover armed · press Cmd+T to speak' : 'Listening locally · Cmd+T ready';
+        statusDot.classList.toggle('active', !takeover.checked);
+      });
+      const subtitles = document.getElementById('subtitle-toggle');
+      const subtitlePane = document.getElementById('subtitle-pane');
+      subtitles.addEventListener('change', () => { subtitlePane.hidden = !subtitles.checked; });
+
+      const callState = document.getElementById('call-state');
+      const callTimer = document.getElementById('call-timer');
+      const hangup = document.getElementById('hangup-button');
+      const undoBox = document.getElementById('undo-box');
+      const undoButton = document.getElementById('undo-hangup');
+      const undoCountdown = document.getElementById('undo-countdown');
+      let callSeconds = 31;
+      let callInterval = null;
+      let undoInterval = null;
+      let undoRemaining = 0;
+      const renderTimer = () => { callTimer.textContent = `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`; };
+      const startCall = () => {
+        clearInterval(callInterval);
+        callState.textContent = 'CallPilot listening';
+        callSeconds = 31;
+        renderTimer();
+        callInterval = window.setInterval(() => { callSeconds += 1; renderTimer(); }, 1000);
+        undoBox.hidden = true;
+        hangup.disabled = false;
+      };
+      const endCall = () => {
+        clearInterval(callInterval);
+        callState.textContent = 'Call ended';
+        hangup.disabled = true;
+        undoRemaining = 3;
+        undoCountdown.textContent = `Call ended · undo in ${undoRemaining}s`;
+        undoBox.hidden = false;
+        clearInterval(undoInterval);
+        undoInterval = window.setInterval(() => {
+          undoRemaining -= 1;
+          if (undoRemaining <= 0) { clearInterval(undoInterval); undoBox.hidden = true; return; }
+          undoCountdown.textContent = `Call ended · undo in ${undoRemaining}s`;
+        }, 1000);
+      };
+      hangup.addEventListener('click', endCall);
+      undoButton.addEventListener('click', () => { clearInterval(undoInterval); startCall(); });
+      startCall();
+
+      document.querySelectorAll('[data-digit]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const display = document.getElementById('dialer-display');
+          const current = display.dataset.buffer || '';
+          const next = `${current}${button.dataset.digit}`.slice(-12);
+          display.dataset.buffer = next;
+          display.textContent = `DTMF buffer · ${next}`;
+        });
+      });
+      ['mute-button', 'speaker-button'].forEach((id) => {
+        const button = document.getElementById(id);
+        button.addEventListener('click', () => {
+          const pressed = button.getAttribute('aria-pressed') === 'true';
+          button.setAttribute('aria-pressed', String(!pressed));
+          button.style.background = !pressed ? '#d7ff4b' : '#252627';
+          button.style.color = !pressed ? '#10130a' : '#fff';
+        });
+      });
+
+      const providerRows = [...document.querySelectorAll('.provider-row')];
+      const providerFeed = document.getElementById('provider-feed');
+      const providerRun = document.getElementById('provider-run');
+      const providerReset = document.getElementById('provider-reset');
+      const defaultProviders = providerRows.map((row) => ({ name: row.dataset.provider, state: row.dataset.state, latency: row.querySelector('[data-latency]').textContent, label: row.querySelector('.provider-state').textContent }));
+      const setProvider = (row, state, label) => { row.dataset.state = state; row.querySelector('.provider-state').textContent = label; };
+      providerRun.addEventListener('click', () => {
+        providerRun.disabled = true;
+        providerRows.forEach((row) => setProvider(row, 'testing', 'measuring'));
+        providerFeed.textContent = 'probe · Gemini Live > 900 ms · timeout threshold crossed';
+        window.setTimeout(() => {
+          setProvider(providerRows[0], 'fallback', 'timed out');
+          setProvider(providerRows[1], 'active', 'promoted path');
+          providerRows[1].querySelector('[data-latency]').textContent = '198 ms';
+          providerFeed.textContent = 'failover · Qwen-Omni promoted · transcript=preserved · turn=17';
+          providerRun.disabled = false;
+        }, 650);
+      });
+      providerReset.addEventListener('click', () => {
+        providerRows.forEach((row, index) => {
+          const original = defaultProviders[index];
+          setProvider(row, original.state, original.label);
+          row.querySelector('[data-latency]').textContent = original.latency;
+        });
+        providerFeed.textContent = 'ready · policy=lowest-first · context=preserved';
+        providerRun.disabled = false;
+      });
+    })();
+  </script>
+</body>
+</html>

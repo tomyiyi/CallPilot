@@ -242,6 +242,10 @@ struct RecordsView: View {
     @Bindable var state: AppState
     @State private var mode: Int = 0
     @State private var bookings: [SharedBookingItem] = []
+    @State private var crmQuery: String = ""
+    @State private var crmStatusText: String = ""
+    @State private var crmWaveforms: [String: [Double]] = [:]
+    @State private var crmSummaries: [String: String] = [:]
     private var theme: CallPilotThemeMode { state.config.themeMode }
 
     private var bookingsURL: URL {
@@ -367,32 +371,70 @@ struct RecordsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.line, lineWidth: 1))
             } else {
-                List(state.recordings) { rec in
-                    HStack {
-                        Image(systemName: state.playingURL == rec.wavURL ? "stop.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(theme.accent)
-                            .onTapGesture { state.togglePlay(item: rec) }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(rec.title)
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("\(rec.dateText) · \(rec.sizeText)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("在访达中显示") {
-                            NSWorkspace.shared.activateFileViewerSelecting([rec.wavURL])
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        TextField("FTS5 全文检索（支持中英关键词/单号/号码）", text: $crmQuery)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                        Button("FTS5 索引与摘要") {
+                            runCRMIndex()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
-                    .padding(.vertical, 4)
+                    if !crmStatusText.isEmpty {
+                        Text(crmStatusText)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    let filteredRecordings = state.recordings.filter { rec in
+                        let q = crmQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if q.isEmpty { return true }
+                        let summary = crmSummaries[rec.wavURL.path] ?? ""
+                        return rec.title.localizedCaseInsensitiveContains(q) || summary.localizedCaseInsensitiveContains(q)
+                    }
+                    List(filteredRecordings) { rec in
+                        HStack(spacing: 12) {
+                            Image(systemName: state.playingURL == rec.wavURL ? "stop.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 22))
+                                .foregroundStyle(theme.accent)
+                                .onTapGesture { state.togglePlay(item: rec) }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(rec.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("\(rec.dateText) · \(rec.sizeText)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                if let summary = crmSummaries[rec.wavURL.path], !summary.isEmpty {
+                                    Text(summary)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(theme.accent)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            let bars = crmWaveforms[rec.wavURL.path] ?? [0.2,0.5,0.8,0.4,0.6,0.9,0.3,0.7,0.5,0.4,0.8,0.6,0.3,0.5,0.7,0.4]
+                            HStack(spacing: 2) {
+                                ForEach(Array(bars.prefix(16).enumerated()), id: \.offset) { _, val in
+                                    Capsule()
+                                        .fill(theme.accent.opacity(0.65))
+                                        .frame(width: 2.5, height: max(4, CGFloat(val) * 20))
+                                }
+                            }
+                            Button("在访达中显示") {
+                                NSWorkspace.shared.activateFileViewerSelecting([rec.wavURL])
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(theme.cardBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
                 }
-                .scrollContentBackground(.hidden)
-                .background(theme.cardBg)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 1))
             }
         }
         .padding(24)
@@ -400,6 +442,47 @@ struct RecordsView: View {
         .onAppear {
             loadSharedBookings()
             state.refreshRecordings()
+        }
+    }
+
+    private func runCRMIndex() {
+        guard let first = state.recordings.first else {
+            crmStatusText = "暂无录音目录可索引"
+            return
+        }
+        let recRoot = first.folderURL.deletingLastPathComponent().path
+        let scriptPath = (state.workDir as NSString).appendingPathComponent("records_crm.py")
+        guard FileManager.default.fileExists(atPath: scriptPath) else {
+            crmStatusText = "未找到 records_crm.py"
+            return
+        }
+        let py = FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "/usr/bin/python3"
+        let dbPath = (NSHomeDirectory() as NSString).appendingPathComponent(".config/callpilot/records_crm.sqlite")
+        crmStatusText = "正在索引录音波形与通话摘要..."
+        DispatchQueue.global(qos: .userInitiated).async {
+            let idxCmd = "\(AppState.shellQuote(py)) -B \(AppState.shellQuote(scriptPath)) index \(AppState.shellQuote(recRoot)) --db \(AppState.shellQuote(dbPath))"
+            _ = AppState.runShell(idxCmd)
+            let listCmd = "\(AppState.shellQuote(py)) -B \(AppState.shellQuote(scriptPath)) list --db \(AppState.shellQuote(dbPath))"
+            let out = AppState.runShell(listCmd)
+            var waves: [String: [Double]] = [:]
+            var sums: [String: String] = [:]
+            var count = 0
+            if let data = out.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let records = obj["records"] as? [[String: Any]] {
+                count = records.count
+                for r in records {
+                    if let wav = r["wav_path"] as? String {
+                        if let w = r["waveform"] as? [Double] { waves[wav] = w }
+                        if let s = r["summary"] as? String { sums[wav] = s }
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                self.crmWaveforms = waves
+                self.crmSummaries = sums
+                self.crmStatusText = "已完成 FTS5 索引：\(count) 条通话记录"
+            }
         }
     }
 

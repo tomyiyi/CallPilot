@@ -1,4 +1,26 @@
-# CallPilot v2.1 · Dual-Path Real-Time Voice AI Agent
+# CallPilot v4.0 · Dual-Path Real-Time Voice AI Agent
+
+> **v4.0 全栈旗舰升级（15 大标准库引擎 + 1,749 项自动化测试 + SwiftUI v4.0 菜单栏常驻 + DMG 发布套件）**
+>
+> 交互展示官网：`docs/showcase/index.html` ｜ 一键 DMG 打包：`scripts/build_dmg.sh` ｜ Homebrew Cask：`docs/homebrew/callpilot.rb`
+>
+> | 模块 | 核心能力 | 文档 |
+> | :--- | :--- | :--- |
+> | `safety_guard.py` | 单日上限、同号冷却锁、夜间静默、敏感转人工、JSONL 审计 | [README](docs/modules/README_safety_guard.md) |
+> | `audio_arbiter.py` | ⌘T `<1ms` 硬切、双工防啸叫互斥、12s 静默看门狗、3s 防误挂 | [README](docs/modules/README_audio_arbiter.md) |
+> | `provider_router.py` | 5 引擎能力矩阵、RTT 探活分级、海外高延迟自动降级国内直连 | [README](docs/modules/README_provider_router.md) |
+> | `hfp_diagnostics.py` | mSBC/CVSD 识别、AirPods 冲突检测、回环 PCM 分析、`--quick` 预检 | [README](docs/modules/README_hfp_diagnostics.md) |
+> | `contacts_store.py` | SQLite 号码簿、中文模糊搜索、`{{slot}}` 模板渲染、双语场景预设 | [README](docs/modules/README_contacts_store.md) |
+> | `batch_scheduler.py` | CSV 导入、崩溃断点续打、差异化退避重试、防呆 Guard 挂接 | [README](docs/modules/README_batch_scheduler.md) |
+> | `postcall_analyzer.py` | 中英复盘、相对时间/单号/金额提取、RFC 5545 `.ics`、飞书/企微 Webhook | [README](docs/modules/README_postcall_analyzer.md) |
+> | `inbound_screener.py` | 白名单直通、诈骗识别、多轮意图收敛、SwiftUI 弹窗决策包 | [README](docs/modules/README_inbound_screener.md) |
+> | `bilingual_subtitles.py` | 流式 ASR 分段、术语纠偏与数字回读标记、VTT/SRT/JSONL 导出 | [README](docs/modules/README_bilingual_subtitles.md) |
+> | `scheduled_caller.py` | Cron & 单次定时、T-5min 预检、休眠唤醒宽限、LaunchAgent plist | [README](docs/modules/README_scheduled_caller.md) |
+| `realtime_providers.py` | 通义 Qwen-Omni / 豆包 / OpenAI / Gemini Live 4 协议适配器 + 16k/24k 重采样 | [README](docs/modules/README_realtime_providers.md) |
+| `call_orchestrator.py` | 拨前检查 + 音频字幕异步事件总线 + 挂断自动写 `bookings.json` | [README](docs/modules/README_call_orchestrator.md) |
+| `records_crm.py` | 32 段 WAV 波形包络 + SQLite FTS5 中英全文检索 + 一键导出 | [README](docs/modules/README_records_crm.md) |
+| `design_tokens.py` | 3 套主题 Design Tokens + WCAG 2.1 AA 对比度审计 + Swift 代码生成 | [README](docs/modules/README_design_tokens.md) |
+| `ue_state_machine.py` | ⌘T / ⌘K / ⌘. 快捷键路由 + VoiceOver 播报 + 44 种交互状态零死路验证 | [README](docs/modules/README_ue_state_machine.md) |
 
 <p align="center">
   <img src="app/Resources/logo.png" width="96" alt="CallPilot Logo" />
