@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="CallPilot"
 APP_DISPLAY_NAME="灵犀外呼"
-APP_VERSION="4.0.0"
+APP_VERSION="4.2.0"
 BUNDLE_ID="com.callpilot.macos"
 APP_DIR="$ROOT/${APP_NAME}.app"
 INSTALL_DIR="/Applications/${APP_NAME}.app"

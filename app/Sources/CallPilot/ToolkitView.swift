@@ -24,6 +24,11 @@ struct ToolkitView: View {
     @State private var screenerInput: String = "您好，顺丰快递，您的包裹到了放门口吗？"
     @State private var screenerOutput: String = ""
 
+    @State private var abSimOutput: String = ""
+    @State private var isRunningAbSim = false
+    @State private var bargeInOutput: String = ""
+    @State private var isRunningBargeIn = false
+
     private var theme: CallPilotThemeMode { state.config.themeMode }
 
     private var python310Plus: String {
@@ -70,6 +75,7 @@ struct ToolkitView: View {
                 }
 
                 postcallRecapCard
+                v42LabCards
                 v3ModuleInventoryCard
             }
             .padding(22)
@@ -80,7 +86,7 @@ struct ToolkitView: View {
     private var headerSection: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("CallPilot v4.0 · 全栈语音引擎指挥台")
+                Text("CallPilot v4.2 · 全栈语音引擎指挥台")
                     .font(.system(size: 20, weight: .bold))
                 Text("统一调度 10 大离线/实时引擎模块：HFP 诊断、安全护栏、多引擎熔断、号码簿、来电筛选、双语字幕与定时预约。")
                     .font(.system(size: 12))
@@ -431,6 +437,76 @@ struct ToolkitView: View {
             let ok = FileManager.default.fileExists(atPath: desktop)
             DispatchQueue.main.async {
                 self.icsExportHint = ok ? "已导出日历文件：\(desktop)" : "未识别可导出时间：\(String(out.prefix(120)))"
+            }
+        }
+    }
+
+    private var v42LabCards: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("话术 FSM & A/B 压测台", systemImage: "waveform.path.ecg")
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    Button(isRunningAbSim ? "压测中…" : "运行 400 通 A/B") {
+                        runAbSimulator()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
+                    .disabled(isRunningAbSim)
+                }
+                Text(abSimOutput.isEmpty ? "对比 booking_v1 与 booking_v2 在 12 种通话分支下的转化率与 Wilson 95% CI。" : abSimOutput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .padding(14)
+            .background(.ultraThinMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("双层 VAD & Barge-in 打断台", systemImage: "mic.badge.xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    Button(isRunningBargeIn ? "模拟中…" : "模拟强打断") {
+                        runBargeInSimulation()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
+                    .disabled(isRunningBargeIn)
+                }
+                Text(bargeInOutput.isEmpty ? "模拟 16kHz 通话中用户强插话，验证 TTS 队列瞬清与打断延迟。" : bargeInOutput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .padding(14)
+            .background(.ultraThinMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private func runAbSimulator() {
+        isRunningAbSim = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = runEngineJSON("call_script_ab_simulator.py", args: ["ab-test", "--calls", "400", "--seed", "42", "--format", "json"])
+            let display = out.isEmpty ? "无输出" : String(out.prefix(260))
+            DispatchQueue.main.async {
+                self.isRunningAbSim = false
+                self.abSimOutput = display
+            }
+        }
+    }
+
+    private func runBargeInSimulation() {
+        isRunningBargeIn = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = runEngineJSON("voice_turn_bargein_engine.py", args: ["simulate-bargein", "--scenario", "bargein", "--sample-rate", "16000", "--seed", "42", "--json"])
+            let display = out.isEmpty ? "无输出" : String(out.prefix(260))
+            DispatchQueue.main.async {
+                self.isRunningBargeIn = false
+                self.bargeInOutput = display
             }
         }
     }
