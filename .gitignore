@@ -10,3 +10,5 @@
 __pycache__/
 logs/
 config.json
+dist/
+docs/CallPilot_Twilio_Hackathon_Demo*.mp4
